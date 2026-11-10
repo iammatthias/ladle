@@ -5,7 +5,7 @@ import XCTest
 final class PreviewFixturesTests: XCTestCase {
     func testTheSeedHoldsEveryStateTheScreenshotsShow() async throws {
         let store = await PreviewFixtures.makeStore()
-        XCTAssertEqual(store.records.map(\.label), ["Home", "demo.apron.example"])
+        XCTAssertEqual(store.records.map(\.label), ["Home", "demo.apron.example/ws"])
         let home = try XCTUnwrap(store.session(for: PreviewFixtures.homeID))
         let demo = try XCTUnwrap(store.session(for: PreviewFixtures.demoID))
         XCTAssertEqual(home.status, .signedIn)
@@ -112,7 +112,7 @@ final class PreviewFixturesTests: XCTestCase {
         let chips = MessageBlock.flattened(MessageRowModel(try XCTUnwrap(linking.last), in: home).blocks)
         XCTAssertEqual(chips.runs.compactMap { run in run[LinkChipKey.self].map { _ in String(chips[run.range].characters) } ?? run[MentionKey.self].map { _ in String(chips[run.range].characters) } },
                        ["Message", " in #\u{2068}general\u{2069}", "\u{2068}design\u{2069}", "\u{2068}Release 0.2\u{2069}", " in #\u{2068}general\u{2069}",
-                        "@\u{2068}Ada Okafor\u{2069}", "demo.apron.example", " · Room"], "the round-up's link chips")
+                        "@\u{2068}Ada Okafor\u{2069}", "demo.apron.example/ws", " · Room"], "the round-up's link chips")
         XCTAssertEqual(demo.unreadCount(in: "lobby"), 3)
         XCTAssertEqual(demo.memberListNote("lobby"), "Showing 3 of 1204: the most recently active", "the lobby's listing is truncated")
         XCTAssertEqual(demo.profile(of: UserObject(["user_id": "mo", "name": "Mo"])!, in: "lobby").membership,

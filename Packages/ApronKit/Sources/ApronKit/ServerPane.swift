@@ -41,7 +41,7 @@ extension ServerSession {
         let description = server?.description?.trimmingCharacters(in: .whitespacesAndNewlines)
         return ServerPane(
             name: serverName,
-            host: record.url.host() ?? record.url.absoluteString,
+            host: ServerRecord.defaultLabel(for: record.url),
             description: description?.isEmpty == false ? description : nil,
             connection: words,
             tone: tone,

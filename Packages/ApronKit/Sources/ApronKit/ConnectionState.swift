@@ -23,7 +23,7 @@ public struct ConnectionState {
             let began = Int(delay.components.seconds) + 1
             (symbol, isProblem, canRetry, words) = ("wifi.exclamationmark", true, true, { record, now in
                 let seconds = until.map { max(1, Int($0.timeIntervalSince(now).rounded(.up))) } ?? began
-                return "Can't reach \(record.url.host() ?? record.label). Retrying in \(seconds) s"
+                return "Can't reach \(record.url.serverLabel.isEmpty ? record.label : record.url.serverLabel). Retrying in \(seconds) s"
             })
         case .offline:
             (symbol, isProblem, canRetry, words) = ("wifi.slash", true, true, { _, _ in "Not connected" })
@@ -31,10 +31,10 @@ public struct ConnectionState {
             (symbol, isProblem, canRetry, words) = ("person.crop.circle.badge.exclamationmark", true, false, { record, _ in "Signed out of \(record.label)" })
             detail = "Sign in from the room list to send."
         case .stopped(.denied(let message)):
-            (symbol, isProblem, canRetry, words) = ("hand.raised", true, true, { record, _ in "\(record.url.host() ?? record.label) refused the connection" })
+            (symbol, isProblem, canRetry, words) = ("hand.raised", true, true, { record, _ in "\(record.url.serverLabel.isEmpty ? record.label : record.url.serverLabel) refused the connection" })
             detail = message
         case .stopped(.rejected(let code)):
-            (symbol, isProblem, canRetry, words) = ("hand.raised", true, false, { record, _ in "\(record.url.host() ?? record.label) refused this app's origin (HTTP \(code))" })
+            (symbol, isProblem, canRetry, words) = ("hand.raised", true, false, { record, _ in "\(record.url.serverLabel.isEmpty ? record.label : record.url.serverLabel) refused this app's origin (HTTP \(code))" })
             detail = "Edit the server's origin to match the client that made your token."
         }
     }

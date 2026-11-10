@@ -36,15 +36,16 @@ final class LinkChipsTests: XCTestCase {
         XCTAssertEqual(chip("apron:?room=r-8f2a")?.label, "\u{2068}r-8f2a\u{2069}")
     }
 
-    func testAnotherServersPlaceIsItsHostAndWhatItIs() async throws {
+    func testAnotherServersPlaceIsItsHostAndPathAndWhatItIs() async throws {
         let session = try await home()
         func chip(_ link: String) -> LinkChip? { session.linkChip(URL(string: link)!) }
         let message = try XCTUnwrap(chip("https://link.apron.chat/#server=wss://demo.apron.example/ws&room=lobby&message=12"))
-        XCTAssertEqual(message, LinkChip(kind: .elsewhere, label: "demo.apron.example", detail: " · Message"))
-        XCTAssertEqual(message.spoken, "Message on demo.apron.example, another server")
+        XCTAssertEqual(message, LinkChip(kind: .elsewhere, label: "demo.apron.example/ws", detail: " · Message"))
+        XCTAssertEqual(message.spoken, "Message on demo.apron.example/ws, another server")
         XCTAssertEqual(chip("apron:?server=wss://chat.example:8443/&room=general"), LinkChip(kind: .elsewhere, label: "chat.example:8443", detail: " · Room"),
                        "nothing looked up, even a room this server has")
-        XCTAssertEqual(chip("apron:?server=wss://home.example/other&room=general")?.label, "home.example", "another endpoint on the same host")
+        XCTAssertEqual(chip("apron:?server=wss://home.example/other&room=general")?.label, "home.example/other", "another endpoint on the same host, told apart by its path")
+        XCTAssertEqual(chip("https://link.apron.chat/#server=wss://scene.apron.chat/piper&room=eng")?.label, "scene.apron.chat/piper")
     }
 
     func testALinkThatIsNotAPlaceStaysALink() async throws {
@@ -65,7 +66,7 @@ final class LinkChipsTests: XCTestCase {
         XCTAssertEqual(shown("<https://link.apron.chat/#room=général>", format: "markdown", in: session), ["[général]"],
                        "an autolink Markdown percent-encodes is still its own URL")
         XCTAssertEqual(shown("apron:?room=design&user=sam and https://link.apron.chat/#server=wss://demo.apron.example/ws&room=lobby", in: session),
-                       ["@Sam sam true", "[demo.apron.example]", "( · Room)"])
+                       ["@Sam sam true", "[demo.apron.example/ws]", "( · Room)"])
     }
 
     func testTheChipKeepsTheLinkAsWritten() async throws {

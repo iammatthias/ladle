@@ -175,7 +175,7 @@ struct ConnectView: View {
                     .autocorrectionDisabled()
             } hint: {
                 if let otherServer = form.otherServer {
-                    Label("This link is for \(otherServer.host() ?? otherServer.absoluteString).", systemImage: "exclamationmark.triangle")
+                    Label("This link is for \(ServerRecord.defaultLabel(for: otherServer)).", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Palette.danger)
                 } else if record != nil, form.tokenReceived {
                     Label("Token received", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.ok)
@@ -306,7 +306,7 @@ struct ConnectView: View {
     private var scanOrEnter: some View {
         if form.tokenReceived {
             ActionBanner(symbol: "checkmark", title: "Token received",
-                         detail: (form.url.flatMap { $0.host() }.map { "For \($0). Check the server, then tap Connect." } ?? "Enter the server's address, then tap Connect.")
+                         detail: (form.url.map(\.serverLabel).flatMap { $0.isEmpty ? nil : $0 }.map { "For \($0). Check the server, then tap Connect." } ?? "Enter the server's address, then tap Connect.")
                             + " " + SignInLinkPrompt.warning,
                          tone: Palette.ok) {
                 if canScan {
@@ -416,7 +416,7 @@ struct ConnectView: View {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             guard session.server != nil else {
-                error = ConnectionState(session.status)?.title(session.record) ?? "Could not reach \(url.host() ?? "the server")."
+                error = ConnectionState(session.status)?.title(session.record) ?? "Could not reach \(url.serverLabel.isEmpty ? "the server" : url.serverLabel)."
                 return
             }
             do {

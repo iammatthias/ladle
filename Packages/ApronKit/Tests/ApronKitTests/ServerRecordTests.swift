@@ -15,7 +15,7 @@ final class ServerRecordTests: XCTestCase {
 
     func testDefaultsDeriveFromTheURL() throws {
         let record = ServerRecord(url: URL(string: "wss://chat.example.org/ws")!)
-        XCTAssertEqual(record.label, "chat.example.org")
+        XCTAssertEqual(record.label, "chat.example.org/ws")
         XCTAssertEqual(record.origin, "https://chat.example.org")
         XCTAssertNil(record.rpID)
         XCTAssertNil(record.account)
@@ -44,7 +44,7 @@ final class ServerRecordTests: XCTestCase {
         let records = try JSONDecoder().decode([ServerRecord].self, from: Data(legacy.utf8))
         XCTAssertEqual(records.count, 1)
         XCTAssertEqual(records[0].id.uuidString, "7D3F4A52-0A3E-4C1B-9D55-1F2E3D4C5B6A")
-        XCTAssertEqual(records[0].label, "chat.example.org")
+        XCTAssertEqual(records[0].label, "chat.example.org/ws")
         XCTAssertEqual(records[0].origin, "https://chat.example.org")
         XCTAssertNil(records[0].rpID)
         XCTAssertNil(records[0].account)

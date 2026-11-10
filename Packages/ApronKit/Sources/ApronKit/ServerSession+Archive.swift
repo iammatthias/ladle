@@ -116,7 +116,7 @@ extension ServerSession {
                                environment: Environment = .live) -> ServerSession {
         var environment = environment
         environment.makeTransport = { _ in ArchiveServer(archive: archive, withImages: withImages) }
-        let host = URL(string: archive.server)?.host(percentEncoded: false)
+        let host = URL(string: archive.server).map(\.serverLabel).flatMap { $0.isEmpty ? nil : $0 }
         let record = ServerRecord(url: archiveURL, label: host.map { "Export from \($0)" } ?? "Export")
         mediaSettings.holdExport()
         return ServerSession(record: record, tokens: InMemoryTokenStore(), mediaSettings: mediaSettings, environment: environment)
@@ -126,7 +126,7 @@ extension ServerSession {
     /// composer: "An export from chat.example, saved Oct 27, 2026 at 12:00 PM. It’s read-only."
     public var archiveNote: String? {
         guard let server, server.has("ext:archive"), let archive = server.ext?["archive"] else { return nil }
-        let host = archive["server"]?.stringValue.flatMap { URL(string: $0)?.host(percentEncoded: false) }
+        let host = archive["server"]?.stringValue.flatMap { URL(string: $0)?.serverLabel }.flatMap { $0.isEmpty ? nil : $0 }
         let saved = archive["exported_at"]?.stringValue.flatMap { text -> Date? in
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

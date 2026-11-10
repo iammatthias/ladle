@@ -69,7 +69,7 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
     }
 
     public static func defaultLabel(for url: URL) -> String {
-        url.host() ?? url.absoluteString
+        url.serverLabel.isEmpty ? url.absoluteString : url.serverLabel
     }
 
     /// Who this record is on its server, where several records share the server: the saved
@@ -84,6 +84,19 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
     public static func defaultOrigin(for url: URL) -> String {
         guard let host = url.host() else { return url.absoluteString }
         return "https://" + host + (url.port.map { ":\($0)" } ?? "")
+    }
+}
+
+extension URL {
+    /// A server's address as people read it, as apron-web's `serverLabel` (#230): its host, with
+    /// any port, and path, without the scheme or a trailing `/`. Many servers share a host under
+    /// different paths, so `wss://scene.apron.chat/piper` is `scene.apron.chat/piper`. Empty for
+    /// a URL without a host.
+    public var serverLabel: String {
+        guard let parts = URLComponents(url: self, resolvingAgainstBaseURL: false), let host = parts.host, !host.isEmpty else { return "" }
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        return host + (parts.port.map { ":\($0)" } ?? "") + path
     }
 }
 

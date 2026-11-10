@@ -287,7 +287,7 @@ struct RoomListView: View {
                     .scaleEffect(0.8)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(session.serverName).apText(.ui, .semibold).foregroundStyle(Palette.ink).lineLimit(1)
-                    Text(session.record.url.host() ?? "").apText(.sm).foregroundStyle(Palette.inkMuted).lineLimit(1)
+                    Text(session.record.url.serverLabel).apText(.sm).foregroundStyle(Palette.inkMuted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(Palette.inkMuted)

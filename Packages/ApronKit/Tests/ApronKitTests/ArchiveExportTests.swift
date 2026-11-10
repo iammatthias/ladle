@@ -50,7 +50,7 @@ final class ArchiveExportTests: XCTestCase {
         XCTAssertEqual(reader.you?.userID, home.you?.userID)
         XCTAssertEqual(reader.server?.ext?["archive"], ["server": "wss://home.example/ws", "exported_at": "2026-10-27T12:00:00.000Z"])
         XCTAssertEqual(reader.server?.ext?["media"], ["origins": ["https://home.example"]])
-        XCTAssertTrue(reader.archiveNote?.hasPrefix("An export from home.example, saved ") == true)
+        XCTAssertTrue(reader.archiveNote?.hasPrefix("An export from home.example/ws, saved ") == true)
         XCTAssertTrue(reader.archiveNote?.hasSuffix(". It’s read-only.") == true)
 
         for room in [PreviewFixtures.busyRoomID, PreviewFixtures.releaseThreadID] {

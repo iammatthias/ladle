@@ -311,7 +311,7 @@ final class ServerSessionTests: XCTestCase {
         named.label = "Work"
         let renamed = ServerSession(record: named, tokens: tokens, positions: positions, environment: .live)
         XCTAssertEqual(renamed.serverName, "Work", "the user's own name wins")
-        XCTAssertEqual(ServerSession(record: record, tokens: tokens, positions: positions, environment: .live).serverName, "chat.example",
+        XCTAssertEqual(ServerSession(record: record, tokens: tokens, positions: positions, environment: .live).serverName, "chat.example/ws",
                        "the address without a title")
     }
 
@@ -2450,7 +2450,7 @@ final class SessionStoreTests: XCTestCase {
         let second = ServerRecord(url: URL(string: "wss://two.example/ws")!)
         let one = store.add(first)
         store.add(second)
-        XCTAssertEqual(store.records.map(\.label), ["one.example", "two.example"])
+        XCTAssertEqual(store.records.map(\.label), ["one.example/ws", "two.example/ws"])
 
         await eventually("connected") { one.status == .signedOut }
         let socket = transports.made.withLock { $0[0] }

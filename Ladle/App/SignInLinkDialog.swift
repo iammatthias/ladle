@@ -10,7 +10,7 @@ struct AskedLink: Identifiable {
 
     @MainActor
     var prompt: SignInLinkPrompt {
-        SignInLinkPrompt(host: session.record.url.host() ?? session.serverName, addAs: session.linkAddAs,
+        SignInLinkPrompt(host: session.record.url.serverLabel.isEmpty ? session.serverName : session.record.url.serverLabel, addAs: session.linkAddAs,
                          keptSession: session.you == nil && session.record.account != nil)
     }
 }

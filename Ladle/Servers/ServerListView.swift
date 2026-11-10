@@ -93,7 +93,7 @@ private struct ServerRow: View {
 
     private var statusText: String {
         if session.status == .signedIn {
-            return (session.you.map { TextDirection.isolated(session.displayName(for: $0)) } ?? "") + " on " + (session.record.url.host() ?? "")
+            return (session.you.map { TextDirection.isolated(session.displayName(for: $0)) } ?? "") + " on " + session.record.url.serverLabel
         }
         return session.unavailableMessage ?? ConnectionState(session.status)?.title(session.record) ?? ""
     }
@@ -198,7 +198,7 @@ struct ServerRail: View {
             Button("Sign In or Edit", systemImage: "pencil") { connecting = ConnectRequest(record: record) }
             Button("Remove", systemImage: "trash", role: .destructive) { removing = record }
         }
-        .accessibilityLabel([session.serverName, shared ? session.accountName : nil, record.url.host(), active ? "open" : nil,
+        .accessibilityLabel([session.serverName, shared ? session.accountName : nil, record.url.serverLabel, active ? "open" : nil,
                              mentions > 0 ? "\(mentions) mentions" : unread ? "new messages" : nil,
                              session.status == .signedIn ? nil : ConnectionState(session.status)?.title(record), session.unavailableMessage]
             .compactMap { $0 }.joined(separator: ", "))

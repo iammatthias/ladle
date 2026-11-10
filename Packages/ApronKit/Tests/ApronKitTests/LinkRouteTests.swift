@@ -26,6 +26,29 @@ final class LinkRouteTests: XCTestCase {
         XCTAssertEqual(LinkRoute(other, records: [home]), .addServer(TokenPayload(token: "", server: URL(string: "wss://chat.example/ws")), place: other))
     }
 
+    func testTheDemosLinkToARoomUnderAPathOffersToAddThatServer() throws {
+        let piper = try link("https://link.apron.chat/#server=wss://scene.apron.chat/piper&room=eng")
+        XCTAssertEqual(piper.server, URL(string: "wss://scene.apron.chat/piper"))
+        XCTAssertEqual(piper.room, "eng")
+        let server = URL(string: "wss://scene.apron.chat/piper")
+        XCTAssertEqual(LinkRoute(piper, records: [home]), .addServer(TokenPayload(token: "", server: server), place: piper))
+        let scene = ServerRecord(url: URL(string: "wss://scene.apron.chat/")!)
+        XCTAssertEqual(LinkRoute(piper, records: [scene]), .addServer(TokenPayload(token: "", server: server), place: piper),
+                       "another server on the same host is not it")
+        let saved = ServerRecord(url: URL(string: "wss://scene.apron.chat/piper")!)
+        XCTAssertEqual(LinkRoute(piper, records: [saved, scene]), .place(saved.id, piper))
+        XCTAssertEqual(saved.label, "scene.apron.chat/piper", "a new record is named by host and path")
+        XCTAssertEqual(saved.origin, "https://scene.apron.chat")
+    }
+
+    func testAServerIsNamedByItsHostAndPath() {
+        XCTAssertEqual(URL(string: "wss://scene.apron.chat/piper")!.serverLabel, "scene.apron.chat/piper")
+        XCTAssertEqual(URL(string: "wss://scene.apron.chat/piper/")!.serverLabel, "scene.apron.chat/piper")
+        XCTAssertEqual(URL(string: "wss://server.apron.chat/")!.serverLabel, "server.apron.chat")
+        XCTAssertEqual(URL(string: "ws://localhost:8080/ws")!.serverLabel, "localhost:8080/ws")
+        XCTAssertEqual(URL(string: "apron:?room=x")!.serverLabel, "")
+    }
+
     func testARelativeLinkGoesNowhere() throws {
         XCTAssertNil(LinkRoute(try link("apron:?room=general"), records: [home]))
     }
@@ -60,7 +83,7 @@ final class LinkRouteTests: XCTestCase {
         let signIn = try link("https://link.apron.chat/#server=wss://home.example/ws&token=inv_Qm7x")
         let choice = AccountChoice(link: signIn, token: "inv_Qm7x", accounts: [home, bot])
         XCTAssertEqual(LinkRoute(signIn, records: [home, bot], preferred: home.id), .chooseAccount(choice))
-        XCTAssertEqual(choice.title, "Sign in to home.example as…")
+        XCTAssertEqual(choice.title, "Sign in to home.example/ws as…")
         XCTAssertEqual(choice.accounts.map(\.accountLabel), ["Sam", "Sous Chef"])
         XCTAssertEqual(choice.newAccount, TokenPayload(token: "inv_Qm7x", server: URL(string: "wss://home.example/ws")))
         XCTAssertEqual(AccountChoice.newAccountLabel, "Sign In as a New Account")
@@ -75,7 +98,7 @@ final class LinkRouteTests: XCTestCase {
         var fresh = bot
         fresh.account = nil
         let choice = AccountChoice(link: place, token: nil, accounts: [home, guest, fresh])
-        XCTAssertEqual(choice.title, "Open on home.example as…")
+        XCTAssertEqual(choice.title, "Open on home.example/ws as…")
         XCTAssertEqual(choice.accounts.map(\.accountLabel), ["Sam", "Guest 7 (guest)", "Not signed in"])
         XCTAssertNil(choice.newAccount)
         XCTAssertEqual(choice.route(home.id), .place(home.id, place))

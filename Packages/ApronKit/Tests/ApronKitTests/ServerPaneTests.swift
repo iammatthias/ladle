@@ -7,7 +7,7 @@ final class ServerPaneTests: XCTestCase {
     func testThePaneSaysWhichServerHowItStandsAndWhoYouAre() async throws {
         let store = await PreviewFixtures.makeStore()
         let home = try XCTUnwrap(store.session(for: PreviewFixtures.homeID)).pane
-        XCTAssertEqual(home, ServerPane(name: "Home", host: "home.example", description: nil, connection: "Connected", tone: .ok,
+        XCTAssertEqual(home, ServerPane(name: "Home", host: "home.example/ws", description: nil, connection: "Connected", tone: .ok,
                                         signedInAs: "Signed in as \u{2068}Sam\u{2069}", address: "wss://home.example/ws", protocolVersion: "Apron 10",
                                         versionWarning: nil))
         let demo = try XCTUnwrap(store.session(for: PreviewFixtures.demoID)).pane
@@ -33,6 +33,6 @@ final class ServerPaneTests: XCTestCase {
         XCTAssertEqual(pane.tone, .danger)
         XCTAssertNil(pane.signedInAs)
         XCTAssertNil(pane.protocolVersion)
-        XCTAssertEqual(pane.name, "chat.example")
+        XCTAssertEqual(pane.name, "chat.example/ws", "a server without a title is named by its address")
     }
 }

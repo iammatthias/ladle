@@ -60,7 +60,7 @@ extension ServerSession {
               read.message == nil || read.user == nil else { return nil }
         let link = read.resolved(against: record.url)
         guard let server = link.server, server == record.url else {
-            guard link.user == nil, let server = link.server, let host = Self.host(of: server) else { return nil }
+            guard link.user == nil, let host = link.server?.serverLabel, !host.isEmpty else { return nil }
             return LinkChip(kind: .elsewhere, label: host, detail: link.message == nil ? " · Room" : LinkChip.messageDetail)
         }
         let room = TextDirection.isolated(referencedTitle(roomID) ?? roomID)
@@ -73,11 +73,5 @@ extension ServerSession {
             return LinkChip(kind: .thread, label: room, detail: " in #" + TextDirection.isolated(referencedTitle(parentID) ?? parentID))
         }
         return LinkChip(kind: .room, label: room)
-    }
-
-    /// A server's host as the web's `URL.host` writes it, with its port when it has one.
-    private static func host(of server: URL) -> String? {
-        guard let parts = URLComponents(url: server, resolvingAgainstBaseURL: false), let host = parts.host, !host.isEmpty else { return nil }
-        return parts.port.map { "\(host):\($0)" } ?? host
     }
 }

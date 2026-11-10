@@ -74,7 +74,7 @@ public struct AccountChoice: Hashable, Sendable {
         self.accounts = accounts
     }
 
-    public var host: String { link.server?.host() ?? link.server?.absoluteString ?? "" }
+    public var host: String { link.server.map(ServerRecord.defaultLabel(for:)) ?? "" }
 
     /// "Open on home.example as…", or "Sign in to home.example as…".
     public var title: String {
