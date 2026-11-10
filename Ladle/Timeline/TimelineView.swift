@@ -1433,36 +1433,56 @@ struct ThreadCard: View {
 }
 
 /// The web's ThreadDescription: a room's or thread's description pinned under the header, its
-/// Markdown rendered as a message's. It previews three lines; a tap opens the rest and folds it
-/// again, and × puts it away.
+/// Markdown rendered as a message's. It previews five and a half lines (apron-web #246), faded
+/// where it is cut so the half line says there is more; a tap opens the rest and folds it again,
+/// and × puts it away.
 struct PinnedDescription: View {
     let text: String
     let thread: Bool
     let session: ServerSession
     @Binding var open: Bool
     let dismiss: () -> Void
+    @State private var fullHeight: CGFloat = 0
+    @Environment(\.fixedTypeSize) private var fixedTypeSize
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Five and a half of its lines, from the role's line height, so it follows Dynamic Type.
+    private var previewHeight: CGFloat {
+        TextRole.ui.leading * TypeTable.scale(TextRole.ui.style, at: fixedTypeSize ?? dynamicTypeSize) * 5.5
+    }
+
+    private var blocks: some View {
+        MessageBlocksView(blocks: MessageText.markdown(text, emoji: session.emojiCatalog),
+                          catalog: session.emojiCatalog, role: .ui, gate: session.mediaGate, settings: session.mediaSettings)
+    }
 
     var body: some View {
+        let clipped = !open && fullHeight > previewHeight + 1
         HStack(alignment: .top, spacing: Tokens.Space.s2) {
             Image(systemName: "text.alignleft").imageScale(.small).foregroundStyle(Palette.inkMuted).padding(.top, Tokens.Space.s2 + 3)
                 .accessibilityHidden(true)
-            Group {
-                if open {
-                    MessageBlocksView(blocks: MessageText.markdown(text, emoji: session.emojiCatalog),
-                                      catalog: session.emojiCatalog, role: .ui, gate: session.mediaGate, settings: session.mediaSettings)
-                } else {
-                    // Three lines, its blocks a line each, as the web's preview cuts it.
-                    EmojiText(text: descriptionText(text, session.emojiCatalog), catalog: session.emojiCatalog, role: .ui)
-                        .apText(.ui)
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(3)
-                }
-            }
+            blocks
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: clipped ? previewHeight : nil, alignment: .top)
+                .background(alignment: .top) {
+                    // The whole of it, unseen, measured at the width shown, to know whether the preview cuts it.
+                    blocks.fixedSize(horizontal: false, vertical: true).hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+                .clipped()
+                .mask {
+                    LinearGradient(stops: [.init(color: .black, location: 0),
+                                           .init(color: .black, location: clipped ? 1 - 16 / max(previewHeight, 16) : 1),
+                                           .init(color: clipped ? .clear : .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 .padding(.vertical, Tokens.Space.s2)
                 .contentShape(Rectangle())
-                .onTapGesture { open.toggle() }
+                .onTapGesture { if clipped || open { open.toggle() } }
                 .accessibilityAction(named: open ? "Show less of the description" : "Show the whole description") { open.toggle() }
+        }
+        .padding(.trailing, Tokens.Size.touchTarget)
+        .overlay(alignment: .topTrailing) {
             Button("Hide Description", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
                 .buttonStyle(GhostButtonStyle())

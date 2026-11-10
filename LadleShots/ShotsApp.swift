@@ -35,7 +35,7 @@ enum Screen: String, CaseIterable {
     case roomsUnseenReactions = "rooms-unseen-reactions", unseenReactionJump = "unseen-reaction-jump"
     case select, selectLog = "select-log"
     case archiveAsk = "archive-ask", archiveRooms = "archive-rooms", archiveTimeline = "archive-timeline"
-    case threadRenamed = "thread-renamed", startThread = "start-thread", roomsInactive = "rooms-inactive", editRoom = "edit-room", descriptionPutAway = "description-put-away"
+    case threadRenamed = "thread-renamed", startThread = "start-thread", roomsInactive = "rooms-inactive", editRoom = "edit-room", descriptionPutAway = "description-put-away", descriptionLong = "description-long"
     case directMessage = "direct-message", addedBanner = "added-banner", newPrivate = "new-private", newPrivateGroup = "new-private-group"
     case newRoomPrivate = "new-room-private", privateFull = "private-full", roomsPrivate = "rooms-private"
     case addMembers = "add-members", membersPrivate = "members-private"
@@ -501,6 +501,22 @@ enum Renderer {
                 store.hiddenDescriptions.hide(DraftKey(server: home.record.id, roomID: PreviewFixtures.emojiRoomID),
                                               description: home.roomDescription(PreviewFixtures.emojiRoomID) ?? "")
             })
+        case .descriptionLong:
+            // A description past five and a half lines, cut there and faded (#246), over the kitchen.
+            AnyView(VStack {
+                PinnedDescription(text: """
+                    Pots, pans and :apron:. What lives where:
+
+                    - **Pans** on the left rail, heaviest low
+                    - Knives in the block, never the drawer
+                    - The good whisk is *not* for eggs
+
+                    Wash up before you leave. The rota is in #garden, and Ada keeps the spare keys.
+                    """, thread: false, session: home, open: .constant(false), dismiss: {})
+                Spacer()
+            }
+            .padding(Tokens.Space.s4)
+            .background(Palette.timeline))
         case .roomsInactive:
             // Inactive unfolded, back from the untitled thread there.
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.untitledThreadID))
