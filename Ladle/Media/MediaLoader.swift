@@ -59,6 +59,20 @@ final class MediaLoader {
         return UIImage(cgImage: image)
     }
 
+    /// The body at `url`, read until it passes `maxBytes`: then the download stops, and nil.
+    func data(_ url: URL, upTo maxBytes: Int) async throws -> Data? {
+        let (bytes, response) = try await session.bytes(from: url)
+        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) { throw URLError(.badServerResponse) }
+        if response.expectedContentLength > maxBytes { return nil }
+        var data = Data()
+        data.reserveCapacity(max(0, Int(response.expectedContentLength)))
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > maxBytes { return nil }
+        }
+        return data
+    }
+
     /// The file saved as `name` in the caches directory, downloaded once.
     func file(_ url: URL, named name: String) async throws -> URL {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()

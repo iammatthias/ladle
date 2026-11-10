@@ -103,6 +103,8 @@ extension AttachmentTray {
 enum TilePreview: Hashable {
     /// A picture at its width over its height.
     case image(URL, aspect: CGFloat?)
+    /// A sound, played in the tile (#235).
+    case audio(URL)
     case glyph(String)
 }
 
@@ -115,7 +117,7 @@ enum StagedPreview {
             return .image(attachment.fileURL, aspect: aspect)
         }
         if attachment.isVideo { return .glyph("film") }
-        if attachment.isAudio { return .glyph("waveform") }
+        if attachment.isAudio { return .audio(attachment.fileURL) }
         return .glyph(FileCard.symbol(for: attachment.title))
     }
 
@@ -146,6 +148,14 @@ struct AttachmentTile: View {
                 RemoteImage(url: url, maxPixel: 400)
                     .frame(width: min(200, max(120, 96 * (aspect ?? 1))), height: 96)
                     .overlay(alignment: .bottom) { label.background(Palette.timeline.opacity(0.88)) }
+            case .audio(let url):
+                VStack(alignment: .leading, spacing: 0) {
+                    label
+                    AudioPlayer(url: url, label: name, local: url.isFileURL)
+                        .padding(.horizontal, Tokens.Space.s2)
+                }
+                .padding(.vertical, Tokens.Space.s1)
+                .frame(width: UploadEmbedView.maxWidth, alignment: .leading)
             case .glyph(let symbol):
                 HStack(spacing: Tokens.Space.s2) {
                     FileGlyph(symbol: symbol)

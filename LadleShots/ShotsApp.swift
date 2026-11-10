@@ -1,4 +1,5 @@
 import ApronKit
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -64,7 +65,7 @@ enum Screen: String, CaseIterable {
 
     /// The rooms list in an order of the user's own, rather than as first listed.
     var isReordered: Bool { self == .roomsOrdered || self == .roomsReorder }
-    case editEmbeds = "edit-embeds", stagedRename = "staged-rename"
+    case editEmbeds = "edit-embeds", stagedRename = "staged-rename", voiceNote = "voice-note"
     // Last declared: `/live` posts into the Load test thread, which the live text shots show.
     case liveTyping = "live-typing"
 
@@ -355,6 +356,12 @@ enum Renderer {
         case .attachments:
             AnyView(NavigationStack {
                 TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged)))
+            })
+        case .voiceNote:
+            // A recorded voice note on the draft, its waveform drawn at once (#235, #237, #241).
+            AnyView(NavigationStack {
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                             drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(files: [FixtureMedia.voiceNote()])))
             })
         case .stagedRename:
             AnyView(NavigationStack {
@@ -1081,6 +1088,28 @@ final class FixtureMedia: URLProtocol {
 
     /// The draft's files: two photos, a PDF, and one still being prepared.
     @MainActor
+    /// Six seconds of a voice: a tone rising and falling in syllables, as AAC in an `.m4a`.
+    static func voiceNote() -> StagedFile {
+        let url = URL.temporaryDirectory.appending(path: "ladle-shots-staged/Voice note.m4a")
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: url)
+        let rate = 22_050.0, frames = AVAudioFrameCount(rate * 6)
+        if let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+           let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+           let file = try? AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1]) {
+            buffer.frameLength = frames
+            let samples = buffer.floatChannelData![0]
+            for i in 0 ..< Int(frames) {
+                let t = Double(i) / rate
+                let syllables = max(0, sin(t * 2 * .pi * 1.7)) * (0.35 + 0.65 * abs(sin(t * 0.9)))
+                samples[i] = Float(sin(t * 2 * .pi * 220) * syllables * 0.8)
+            }
+            try? file.write(from: buffer)
+        }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return StagedFile(name: "Voice note.m4a", phase: .ready(Attachment(fileURL: url, title: "Voice note.m4a", contentType: "audio/mp4", byteCount: size)))
+    }
+
     static func stagedAttachments() -> [StagedFile] {
         let folder = URL.temporaryDirectory.appending(path: "ladle-shots-staged", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

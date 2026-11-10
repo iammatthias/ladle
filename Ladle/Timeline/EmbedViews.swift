@@ -297,75 +297,25 @@ struct VideoTile: View {
     }
 }
 
-/// The web's audio card: the name and a player. One `AVPlayer`, made on first play.
+/// The web's audio card: the clip's name over its `AudioPlayer`, the width other media take
+/// (#233), so a voice note keeps its times and a bar long enough to seek by.
 struct AudioCard: View {
     let url: URL
     let name: String
     /// Fills the width it is given, inside a link card, instead of the upload width.
     var inCard = false
-    @State private var player: AVPlayer?
-    @State private var playing = false
-    @State private var ended: (any NSObjectProtocol)?
 
     var body: some View {
-        HStack(spacing: Tokens.Space.s3) {
-            Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill", action: toggle)
-                .labelStyle(.iconOnly)
-                .foregroundStyle(Palette.onAccent)
-                .frame(width: 36, height: 36)
-                .background(Palette.accent, in: Circle())
-                .touchTarget()
-            VStack(alignment: .leading, spacing: Tokens.Space.s1) {
-                Label(name, systemImage: "waveform").apText(.ui, .semibold).foregroundStyle(Palette.ink).lineLimit(1)
-                if let player {
-                    SwiftUI.TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                        let duration = player.currentItem?.duration.seconds ?? .nan
-                        let position = player.currentTime().seconds
-                        HStack(spacing: Tokens.Space.s2) {
-                            ProgressView(value: duration.isFinite && duration > 0 ? min(1, position / duration) : 0).tint(Palette.accent)
-                            Text(Duration.seconds(position.isFinite ? position : 0), format: .time(pattern: .minuteSecond))
-                                .apText(.sm).monospacedDigit().foregroundStyle(Palette.inkMuted)
-                        }
-                    }
-                } else {
-                    Text("Audio").apText(.sm).foregroundStyle(Palette.inkMuted)
-                }
-            }
+        VStack(alignment: .leading, spacing: Tokens.Space.s1) {
+            Label(name, systemImage: "waveform").apText(.ui, .semibold).foregroundStyle(Palette.ink).lineLimit(1)
+            AudioPlayer(url: url, label: name)
         }
-        .padding(.vertical, Tokens.Space.s1)
+        .padding(.vertical, Tokens.Space.s2)
         .padding(.horizontal, Tokens.Space.s3)
         .frame(width: inCard ? nil : UploadEmbedView.maxWidth, alignment: .leading)
         .frame(maxWidth: inCard ? .infinity : nil, alignment: .leading)
         .background(Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.md))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.md).strokeBorder(Palette.line))
-        .onDisappear {
-            player?.pause()
-            playing = false
-            if let ended { NotificationCenter.default.removeObserver(ended) }
-            ended = nil
-            player = nil
-        }
-    }
-
-    private func toggle() {
-        if player == nil {
-            let made = AVPlayer(url: url)
-            ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: made.currentItem,
-                                                           queue: .main) { _ in
-                Task { @MainActor in
-                    playing = false
-                    made.seek(to: .zero)
-                }
-            }
-            player = made
-        }
-        if playing {
-            player?.pause()
-        } else {
-            try? AVAudioSession.sharedInstance().setCategory(.playback)
-            player?.play()
-        }
-        playing.toggle()
     }
 }
 

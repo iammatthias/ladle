@@ -218,7 +218,7 @@ struct ComposerView: View {
         case .image(let media):
             return gate.allows(media.url) ? .image(media.url, aspect: media.aspectRatio.map { CGFloat($0) }) : .glyph("photo")
         case .video: return .glyph("film")
-        case .audio: return .glyph("waveform")
+        case .audio(let media): return gate.allows(media.url) ? .audio(media.url) : .glyph("waveform")
         case .file: return .glyph(FileCard.symbol(for: tile.name))
         case .pending: return .glyph("arrow.up.circle")
         case nil: return .glyph("link")
