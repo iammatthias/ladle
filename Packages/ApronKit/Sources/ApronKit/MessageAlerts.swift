@@ -59,7 +59,7 @@ public final class MessageAlerts {
     /// else its newest message, that the account's scopes cover notifies, unless notifications
     /// are silenced (paused, do not disturb) or you are reading its room.
     public func arrived(_ arrivals: [Arrival]) async {
-        let heard = arrivals.filter { $0.facts.mentioned && !$0.facts.muted && !$0.facts.silenced && !reading($0) }
+        let heard = arrivals.filter { $0.facts.mentioned && !$0.facts.silenced && !reading($0) }
         if offer == nil, offers, let first = heard.first { offer = NotifyOffer(from: first.sender, room: first.room) }
         guard isOn else { return }
         let selected = arrivals.filter { arrival in

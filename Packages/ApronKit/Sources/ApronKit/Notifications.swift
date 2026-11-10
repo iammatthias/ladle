@@ -50,7 +50,8 @@ public struct ArrivalFacts: Hashable, Sendable {
     public var inPrivate = false
     /// Its room, or a thread's room, is joined.
     public var inJoined = false
-    /// Its room, or a thread's room, is muted (§4.5): nothing there notifies, mentions included.
+    /// Its room, or a thread's room, is muted (§4.5): only a mention of you notifies there, as
+    /// apron-web #228 and the spec's suggested convention.
     public var muted = false
     /// Your notifications are paused, or your status is do not disturb: nothing notifies here.
     public var silenced = false
@@ -68,9 +69,10 @@ public struct ArrivalFacts: Hashable, Sendable {
         self.onScreen = onScreen
     }
 
-    /// Whether the checked scopes cover it, as apron-web's `inNotifyScopes`. A muted room covers nothing.
+    /// Whether the checked scopes cover it, as apron-web's `inNotifyScopes`. A muted room covers
+    /// only a mention of you, under Mentions.
     public func selected(by scopes: [NotifyScope]) -> Bool {
-        guard !muted else { return false }
+        guard !muted else { return mentioned && scopes.contains(.mentions) }
         return scopes.contains { scope in
             switch scope {
             case .mentions: mentioned

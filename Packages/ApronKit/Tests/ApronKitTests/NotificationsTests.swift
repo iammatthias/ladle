@@ -23,9 +23,10 @@ final class NotifyScopeTests: XCTestCase {
         }
     }
 
-    func testAMutedRoomNotifiesNothingMentionsIncluded() {
-        let facts = ArrivalFacts(mentioned: true, repliesToYou: true, inPrivate: true, inJoined: true, muted: true)
-        XCTAssertFalse(facts.selected(by: NotifyScope.allCases))
+    func testAMutedRoomNotifiesOnlyMentionsOfYouWhereMentionsAreChecked() {
+        XCTAssertFalse(ArrivalFacts(repliesToYou: true, inPrivate: true, inJoined: true, muted: true).selected(by: NotifyScope.allCases))
+        XCTAssertTrue(ArrivalFacts(mentioned: true, inJoined: true, muted: true).selected(by: [.mentions]))
+        XCTAssertFalse(ArrivalFacts(mentioned: true, inJoined: true, muted: true).selected(by: [.joined]), "a mute quiets the rest")
     }
 
     func testStoredScopesReadInOrderElseTheDefaults() {
@@ -145,13 +146,16 @@ final class MessageAlertsTests: XCTestCase {
         XCTAssertEqual(posted, ["apron:P:2"])
     }
 
-    func testSilencedMutedAndReadNotifyNothing() async {
+    func testSilencedAndReadNotifyNothingAndAMentionGetsThroughAMute() async {
         await alerts.arrived([
             arrival("1", ArrivalFacts(mentioned: true, inJoined: true, silenced: true)),
-            arrival("2", room: "random", ArrivalFacts(mentioned: true, inJoined: true, muted: true)),
+            arrival("2", room: "random", ArrivalFacts(inJoined: true, muted: true)),
             arrival("3", room: "crew", ArrivalFacts(mentioned: true, inJoined: true, onScreen: true)),
+            arrival("4", room: "ideas", ArrivalFacts(mentioned: true, inJoined: true, muted: true, silenced: true)),
         ])
-        XCTAssertEqual(posted, [])
+        XCTAssertEqual(posted, [], "a pause or do not disturb silences a mention in a muted room too")
+        await alerts.arrived([arrival("5", room: "random", ArrivalFacts(mentioned: true, inJoined: true, muted: true))])
+        XCTAssertEqual(posted, ["apron:P:5"])
     }
 
     func testTheRoomOnScreenNotifiesOnceLadleIsBehind() async {
@@ -211,10 +215,10 @@ final class MessageAlertsTests: XCTestCase {
     func testTheFirstMentionYoudHearOffersNotifications() async {
         let fresh = RecordingMessageNotifier()
         let alerts = MessageAlerts(settings: NotificationSettings(), notifier: fresh)
-        await alerts.arrived([arrival("1", ArrivalFacts(mentioned: true, muted: true)), arrival("2", ArrivalFacts(inJoined: true))])
+        await alerts.arrived([arrival("1", ArrivalFacts(mentioned: true, silenced: true)), arrival("2", ArrivalFacts(inJoined: true))])
         XCTAssertNil(alerts.offer)
-        await alerts.arrived([arrival("3", room: "crew", ArrivalFacts(mentioned: true, inJoined: true))])
-        XCTAssertEqual(alerts.offer, NotifyOffer(from: "Bram", room: "Crew"))
+        await alerts.arrived([arrival("3", room: "crew", ArrivalFacts(mentioned: true, inJoined: true, muted: true))])
+        XCTAssertEqual(alerts.offer, NotifyOffer(from: "Bram", room: "Crew"), "a mention in a muted room is heard")
         XCTAssertEqual(fresh.posted, [])
         await alerts.turnOn()
         XCTAssertNil(alerts.offer)
@@ -309,6 +313,24 @@ final class SessionArrivalsTests: ScriptedSessionCase {
         ])
         XCTAssertEqual(arrived.map(\.title), ["Bram · General", "Bram · Ideas", "Bram", "Bram · Random", "Bram · Ideas"])
         XCTAssertEqual(arrived.first?.account, "00000000-0000-0000-0000-000000000009\nada")
+    }
+
+    func testTheBadgeLeavesOutMutedRoomsButTheirMentionsOfYou() async throws {
+        let socket = queueTransport(capabilities: ["history", "rooms", "activity", "status"])
+        try await signInWithRooms(socket)
+        await socket.deliver(message("200", room: "general", text: "hi"))
+        await socket.deliver(message("201", room: "random", text: "one"))
+        await socket.deliver(message("202", room: "random", text: "@ada two", mentions: ["ada"]))
+        await socket.deliver(message("203", room: "ideas", text: "in the thread"))
+        await eventually("four unread") { session.unreadTotal == 4 }
+        XCTAssertEqual(session.badgeCount, 4)
+        await socket.deliver(status(["room_id": "random", "mute": true]))
+        await eventually("random muted") { session.mute(of: "random") != nil }
+        XCTAssertEqual(session.badgeCount, 3, "random's mention, not its other message")
+        await socket.deliver(status(["room_id": "general", "mute": true]))
+        await eventually("general muted") { session.mute(of: "general") != nil }
+        XCTAssertEqual(session.badgeCount, 1, "general and its thread go quiet")
+        XCTAssertEqual(session.unreadTotal, 4, "each room keeps its own count")
     }
 
     func testAnEditNotifiesOnlyWhenItAddsYou() async throws {

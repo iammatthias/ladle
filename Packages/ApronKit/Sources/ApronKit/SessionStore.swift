@@ -244,12 +244,13 @@ public final class SessionStore {
         for session in sessions.values { await syncPush(session) }
     }
 
-    /// Every server's unread messages from others (`ServerSession.unreadTotal`).
-    public var unreadTotal: Int { sessions.values.reduce(0) { $0 + $1.unreadTotal } }
+    /// Every server's unread messages from others but the quiet ones in muted rooms
+    /// (`ServerSession.badgeCount`).
+    public var badgeCount: Int { sessions.values.reduce(0) { $0 + $1.badgeCount } }
 
-    /// Shows `unreadTotal` as the app badge, as apron-web does while it is in view.
+    /// Shows `badgeCount` as the app badge, as apron-web does while it is in view.
     public func updateBadge() async {
-        await alerts.setBadge(unreadTotal)
+        await alerts.setBadge(badgeCount)
     }
 
     private func accountChanged(_ record: ServerRecord) {

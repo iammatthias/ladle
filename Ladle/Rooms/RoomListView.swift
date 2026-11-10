@@ -648,8 +648,9 @@ struct RoomRow: View {
         let muted = session.mute(of: roomID) != nil
         let nested = isThread && found == nil
         let description = found.map(\.room.description) ?? session.roomDescription(roomID)
-        // A muted room's news stays quiet: no bold name, a quiet count (the web's RoomItem).
-        let strong = isSelected || (unread > 0 && !muted)
+        // A muted room's news stays quiet: no bold name, a quiet count (the web's RoomItem), but
+        // for a mention of you, which gets through a mute (#228).
+        let strong = isSelected || mentions > 0 || (unread > 0 && !muted)
         // A private room's row leads with who it is with; the Private heading says it is private.
         let faced = !isThread && session.isPrivateRoom(roomID)
         // A joined thread with nothing new steps back: its title muted, its lines dimmed (#76).
@@ -693,7 +694,7 @@ struct RoomRow: View {
             if muted { MutedBell() }
             if reactions > 0 { ReactionNewsBadge(count: reactions, quiet: muted) }
             if mentions > 0 {
-                UnreadCount(count: mentions, mentions: true, quiet: muted)
+                UnreadCount(count: mentions, mentions: true)
             } else if unread > 0 {
                 UnreadCount(count: unread, quiet: muted)
             } else if !joined, isThread, let active = lastActive {

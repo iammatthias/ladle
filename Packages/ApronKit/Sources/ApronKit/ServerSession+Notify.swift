@@ -12,12 +12,24 @@ extension ServerSession {
     /// silences this device as a pause does (apron-web's `pageSilenced`).
     public var silenced: Bool { pause != nil || chosenStatus == "dnd" }
 
-    /// Unread messages from others in the joined rooms and threads, the app badge's share of this
-    /// server, as apron-web's `UnreadTracker.total` (muted rooms count too).
+    /// Unread messages from others in the joined rooms and threads, as apron-web's
+    /// `UnreadTracker.total` (muted rooms count too).
     public var unreadTotal: Int {
-        roomTree.reduce(0) { total, node in
-            total + ([node.roomID] + node.threadIDs.filter(joinedRoomIDs.contains)).reduce(0) { $0 + unreadCount(in: $1) }
+        joinedTree.reduce(0) { $0 + unreadCount(in: $1) }
+    }
+
+    /// The app badge's share of this server, as apron-web's `alerting` plus `mutedMentions` (#226,
+    /// #228): unread messages outside the rooms you muted and their threads, and in those only
+    /// the mentions of you, which get through a mute.
+    public var badgeCount: Int {
+        joinedTree.reduce(0) { total, roomID in
+            total + (mute(of: roomID) == nil ? unreadCount(in: roomID) : min(unreadCount(in: roomID), mentionCount(in: roomID)))
         }
+    }
+
+    /// The joined rooms and their joined threads, in the room list's order.
+    private var joinedTree: [String] {
+        roomTree.flatMap { [$0.roomID] + $0.threadIDs.filter(joinedRoomIDs.contains) }
     }
 
     /// What is new in the joined rooms and threads other than `pane`, as apron-web's
