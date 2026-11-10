@@ -24,6 +24,12 @@ import SwiftUI
 /// (`DraftLinkPreviews`). Each goes out with the message as a `link` embed unless its (x) takes
 /// it off the draft. A command, an edit and a composer that can't write show none.
 ///
+/// Once a draft has a line break, Expand opens the full panel (apron-web #229, #245): the box takes
+/// three quarters of the pane (`paneHeight`), the timeline keeping the rest above it, with a
+/// formatting toolbar, Write and Preview, and Collapse. There Return starts a line, ⌘Return
+/// sends and Escape collapses; it closes once the draft is sent. Past one line, by a line break
+/// or by wrapping, the field takes the box's width and the buttons drop to a row under it.
+///
 /// Typing live (`/live`, `live`), the draft is a message everyone already sees as it is typed: a
 /// line above the box leads with a Live tag and its blinking dot, says so, and ends with a Stop
 /// button that takes the message back (`onStopLive`, with capability `edit`), Send finishes it
@@ -46,8 +52,16 @@ struct ComposerView: View {
     var onToMessages: (() -> Void)?
     /// Each change puts the keyboard back in the field: Escape or ↓ from the messages.
     var focusRequest = 0
+    /// The conversation pane's height, which the full panel takes three quarters of.
+    var paneHeight: CGFloat = 0
     @FocusState private var focused: Bool
     @State private var selection: TextSelection?
+    /// The full panel, while open: in Write or in Preview.
+    @State private var panel: ComposerPanel.Mode?
+    /// The draft's length when it wrapped onto a second line: the field stays grown until the
+    /// draft is shorter than that, so it doesn't flip back as the wider field unwraps it.
+    @State private var grownAt: Int?
+    @Environment(\.shotPins) private var shotPins
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var importingFiles = false
@@ -136,13 +150,32 @@ struct ComposerView: View {
             } else if !draft.files.isEmpty {
                 AttachmentTray(files: $draft.files)
             }
-            HStack(alignment: .bottom, spacing: Tokens.Space.s2) {
+            Group {
                 if case .recording(let since) = recorder.state {
                     RecordingBar(since: since, cancel: { recorder.cancel() }, done: {
                         if let clip = recorder.finish() { attach(contentType: "audio/mp4") { clip } }
                     })
+                } else if let panel {
+                    fullPanel(panel)
+                } else if grown {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .bottom, spacing: Tokens.Space.s2) {
+                            commandTag
+                            textField
+                        }
+                        HStack(spacing: Tokens.Space.s2) {
+                            attachButton
+                            Spacer(minLength: 0)
+                            controls
+                        }
+                    }
                 } else {
-                    field
+                    HStack(alignment: .bottom, spacing: Tokens.Space.s2) {
+                        attachButton
+                        commandTag
+                        textField
+                        controls
+                    }
                 }
             }
             .padding(.vertical, Tokens.Space.s1)
@@ -164,7 +197,12 @@ struct ComposerView: View {
         .onChange(of: draft.field.text) { old, new in
             // A line break on a list item carries the list on; `-[] ` becomes a checkbox (#243).
             if !isCommand, let edit = ListContinue.typed(from: old, to: new) { apply(edit) }
+            // Sent from any path, or emptied: the panel closes.
+            if new.isEmpty { panel = nil }
+            if let grownAt, !new.contains("\n"), new.utf16.count < grownAt { self.grownAt = nil }
         }
+        .onChange(of: roomID) { panel = nil }
+        .onAppear { if let pinned = shotPins.composer { panel = pinned } }
         .onChange(of: draft.field.text) {
             // Typing in the composer, never the editor, says so (§4.6), as the web's `composerInput`.
             // An emptied field is most often a sent one, which the message itself ends.
@@ -271,8 +309,12 @@ struct ComposerView: View {
     }
 
     @ViewBuilder
-    private var field: some View {
+    private var attachButton: some View {
         if canAttach { attachMenu }
+    }
+
+    @ViewBuilder
+    private var commandTag: some View {
         if isCommand {
             Text("Command")
                 .apText(.ui, .medium)
@@ -282,6 +324,9 @@ struct ComposerView: View {
                 .background(Palette.hover, in: Capsule())
                 .accessibilityLabel("Command, sent to the server, not posted")
         }
+    }
+
+    private var textField: some View {
         TextField(placeholder, text: $draft.field.text, selection: $selection, axis: .vertical)
             .apText(isCommand ? .ui : .field, mono: isCommand)
             .foregroundStyle(Palette.ink)
@@ -290,7 +335,11 @@ struct ComposerView: View {
             .disabled(!canWrite)
             .padding(.vertical, Tokens.Space.s1 + 3)
             .padding(.horizontal, Tokens.Space.s1)
-            .frame(minHeight: Tokens.Control.md + Tokens.Space.s2 * 2 - Tokens.Space.s2, alignment: .center)
+            .frame(minHeight: Self.oneLine, alignment: .center)
+            .onGeometryChange(for: Bool.self) { $0.size.height > Self.oneLine + 8 } action: { wrapped in
+                // Wrapped onto a second line without a line break: grown from this length on.
+                if wrapped, grownAt == nil, !draft.field.text.contains("\n") { grownAt = draft.field.text.utf16.count }
+            }
             .onKeyPress(.return, phases: .down) { press in
                 guard !press.modifiers.contains(.shift) else { return .ignored }
                 if !press.modifiers.contains(.command), use(.enter) { return .handled }
@@ -312,6 +361,35 @@ struct ComposerView: View {
                 }
                 return .ignored
             }
+    }
+
+    /// The field's height with one line in it.
+    private static var oneLine: CGFloat { Tokens.Control.md + Tokens.Space.s2 * 2 - Tokens.Space.s2 }
+
+    /// Past one line, by a line break or by wrapping: the buttons go to a row under the field.
+    private var grown: Bool { draft.field.text.contains("\n") || grownAt != nil }
+
+    /// Expand, once the draft has a line break (#245); never for a command or live text.
+    private var expandable: Bool { draft.field.text.contains("\n") && !isCommand && !live }
+
+    /// Expand, the byte counter, and Send (or its countdown), at the row's end.
+    @ViewBuilder
+    private var controls: some View {
+        if expandable {
+            Button("Expand Composer", systemImage: "arrow.up.left.and.arrow.down.right") { open(.write) }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(Palette.inkMuted)
+                .frame(height: Tokens.Control.md)
+                .touchTarget()
+                .transition(.opacity)
+                .accessibilityHint("Opens the full panel, with formatting and Preview")
+        }
+        counter
+        sendButton
+    }
+
+    @ViewBuilder
+    private var counter: some View {
         if textLimit.showsCounter {
             Text(textLimit.remaining.formatted())
                 .apText(.sm, .medium)
@@ -320,6 +398,10 @@ struct ComposerView: View {
                 .frame(minHeight: Tokens.Control.md)
                 .accessibilityLabel(textLimit.isOver ? "\(-textLimit.remaining) bytes over the limit" : "\(textLimit.remaining) bytes left")
         }
+    }
+
+    @ViewBuilder
+    private var sendButton: some View {
         // While the server asked sending to wait, Send counts down and the draft stays, as the web's.
         if let wait = session.composerWait(withFiles: !draft.files.isEmpty) {
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -340,6 +422,110 @@ struct ComposerView: View {
                 .accessibilityLabel(isCommand ? "Run command" : "Send message")
                 .shortcut(.send)
         }
+    }
+
+    private func open(_ mode: ComposerPanel.Mode) {
+        withAnimation(Motion.fast(reduceMotion)) { panel = mode }
+        if mode == .write { focused = true }
+    }
+
+    /// The full panel (#229): its head (the formatting toolbar, Write and Preview, Collapse), the
+    /// field or the draft as its message will read, and its foot (attach, the send keys, Send),
+    /// three quarters of the pane tall, leaving the header and three lines above it.
+    private func fullPanel(_ mode: ComposerPanel.Mode) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Tokens.Space.s1) {
+                Picker("Mode", selection: Binding(get: { mode }, set: open)) {
+                    Text("Write").tag(ComposerPanel.Mode.write)
+                    Text("Preview").tag(ComposerPanel.Mode.preview)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                Spacer(minLength: 0)
+                Button("Collapse Composer", systemImage: "arrow.down.right.and.arrow.up.left") {
+                    withAnimation(Motion.fast(reduceMotion)) { panel = nil }
+                    focused = true
+                }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(Palette.inkMuted)
+                .touchTarget()
+                .keyboardShortcut(.cancelAction)
+            }
+            // On its own row, so a phone's width holds every button.
+            if mode == .write {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    FormatToolbar { format($0) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            Divider().overlay(Palette.line)
+            Group {
+                if mode == .preview {
+                    ScrollView {
+                        MessageBlocksView(blocks: MessageText.markdown(draft.field.text, emoji: session.emojiCatalog),
+                                          catalog: session.emojiCatalog, role: .body, gate: session.mediaGate, settings: session.mediaSettings)
+                            .environment(\.textFace, .chat)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(Tokens.Space.s2)
+                    }
+                    .accessibilityLabel("Preview of your message")
+                } else {
+                    TextEditor(text: $draft.field.text, selection: $selection)
+                        .apText(.field)
+                        .foregroundStyle(Palette.ink)
+                        .scrollContentBackground(.hidden)
+                        .focused($focused)
+                        .disabled(!canWrite)
+                        .accessibilityLabel("Message")
+                        .onKeyPress(.return, phases: .down) { press in
+                            // Return starts a line here; ⌘Return sends.
+                            guard press.modifiers.contains(.command) else { return use(.enter) ? .handled : .ignored }
+                            send()
+                            return .handled
+                        }
+                        .onKeyPress(keys: [.upArrow, .downArrow, .tab, .escape], phases: .down) { press in
+                            let key: SuggestionCursor.Key = switch press.key {
+                            case .upArrow: .up
+                            case .downArrow: .down
+                            case .tab: .tab
+                            default: .escape
+                            }
+                            if use(key) { return .handled }
+                            if press.key == .escape { panel = nil; return .handled }
+                            return .ignored
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            HStack(spacing: Tokens.Space.s2) {
+                attachButton
+                Spacer(minLength: 0)
+                if sizeClass == .regular {
+                    Text("⌘↩ to send").apText(.sm).foregroundStyle(Palette.inkMuted).accessibilityHidden(true)
+                }
+                counter
+                sendButton
+            }
+        }
+        .frame(height: panelHeight)
+    }
+
+    /// Three quarters of the pane, but never so tall the header and three lines don't fit above it.
+    private var panelHeight: CGFloat {
+        guard paneHeight > 0 else { return 320 }
+        return max(160, min(paneHeight * 0.75, paneHeight - 3 * Tokens.Leading.body - 40))
+    }
+
+    /// A toolbar button's change, made to the draft at its selection.
+    private func format(_ change: (TextEdit) -> TextEdit) {
+        let text = draft.field.text
+        var start = text.utf16.count, end = start
+        if case .selection(let range)? = selection?.indices {
+            start = range.lowerBound.utf16Offset(in: text)
+            end = range.upperBound.utf16Offset(in: text)
+        }
+        apply(change(TextEdit(text: text, start: start, end: end)))
+        focused = true
     }
 
     private var attachMenu: some View {
@@ -797,5 +983,53 @@ struct LinkPreviewTray: View {
             .padding(.bottom, Tokens.Space.s1)
         }
         .accessibilityLabel("Link previews to send")
+    }
+}
+
+/// The composer's full panel (#229).
+enum ComposerPanel {
+    enum Mode: Hashable { case write, preview }
+}
+
+/// The full panel's formatting buttons (#229, #243): bold, italic, strikethrough and link; bulleted,
+/// numbered and checklist, and quote; inline code and a code block. Each is a `MarkdownFormat`
+/// change, off again when pressed a second time.
+struct FormatToolbar: View {
+    let apply: ((TextEdit) -> TextEdit) -> Void
+
+    private struct Item: Identifiable {
+        let label: String
+        let symbol: String
+        let change: (TextEdit) -> TextEdit
+        var id: String { label }
+    }
+
+    private static let groups: [[Item]] = [
+        [Item(label: "Bold", symbol: "bold") { MarkdownFormat.wrap($0, "**") },
+         Item(label: "Italic", symbol: "italic") { MarkdownFormat.wrap($0, "*") },
+         Item(label: "Strikethrough", symbol: "strikethrough") { MarkdownFormat.wrap($0, "~~") },
+         Item(label: "Link", symbol: "link") { MarkdownFormat.link($0) }],
+        [Item(label: "Bulleted List", symbol: "list.bullet") { MarkdownFormat.prefixLines($0, .bullet) },
+         Item(label: "Numbered List", symbol: "list.number") { MarkdownFormat.prefixLines($0, .number) },
+         Item(label: "Checklist", symbol: "checklist") { MarkdownFormat.prefixLines($0, .task) },
+         Item(label: "Quote", symbol: "text.quote") { MarkdownFormat.prefixLines($0, .quote) }],
+        [Item(label: "Code", symbol: "chevron.left.forwardslash.chevron.right") { MarkdownFormat.wrap($0, "`") },
+         Item(label: "Code Block", symbol: "curlybraces") { MarkdownFormat.codeBlock($0) }],
+    ]
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s1) {
+            ForEach(Self.groups.indices, id: \.self) { index in
+                if index > 0 { Divider().frame(height: Tokens.Control.sm) }
+                ForEach(Self.groups[index]) { item in
+                    Button(item.label, systemImage: item.symbol) { apply(item.change) }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(Palette.inkMuted)
+                        .frame(width: Tokens.Control.md, height: Tokens.Control.md)
+                        .contentShape(Rectangle())
+                        .frame(minHeight: Tokens.Size.touchTarget)
+                }
+            }
+        }
     }
 }

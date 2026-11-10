@@ -21,6 +21,7 @@ struct TimelineView: View {
     /// Copy Link copied: "Link copied" under the title for two seconds.
     @State private var copied = false
     @State private var descriptionOpen = false
+    @State private var paneHeight: CGFloat = 0
     @State private var editingRoom = false
     /// An open edit, which sits beside the kept draft and is never kept, as apron-web's editor.
     @State private var editing: ComposerDraft?
@@ -315,13 +316,15 @@ struct TimelineView: View {
                         ComposerView(session: session, roomID: roomID, draft: draft, staging: drafts.staging, onSend: send,
                                      onHeld: { dismissedWaits = [] }, onProblem: { problem = $0 },
                                      live: composingLive, onStopLive: session.server?.has("edit") == true ? { session.stopLiveTyping() } : nil,
-                                     onToMessages: { step(.previous, from: nil) }, focusRequest: composerFocus)
+                                     onToMessages: { step(.previous, from: nil) }, focusRequest: composerFocus, paneHeight: paneHeight)
                     }
                 }
                 .background(Palette.timeline)
             }
         }
         .background(Palette.timeline)
+        // The pane as the keyboard leaves it, which the composer's full panel takes three quarters of.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
         .environment(\.openURL, OpenURLAction { url in
             if let user = Self.mentionedUser(url) {
                 showProfile(user)

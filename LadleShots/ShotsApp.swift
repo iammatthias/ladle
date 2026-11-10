@@ -66,6 +66,7 @@ enum Screen: String, CaseIterable {
     /// The rooms list in an order of the user's own, rather than as first listed.
     var isReordered: Bool { self == .roomsOrdered || self == .roomsReorder }
     case editEmbeds = "edit-embeds", stagedRename = "staged-rename", voiceNote = "voice-note"
+    case composerGrown = "composer-grown", composerFull = "composer-full", composerPreview = "composer-preview"
     // Last declared: `/live` posts into the Load test thread, which the live text shots show.
     case liveTyping = "live-typing"
 
@@ -357,6 +358,16 @@ enum Renderer {
             AnyView(NavigationStack {
                 TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged)))
             })
+        case .composerGrown, .composerFull, .composerPreview:
+            // A draft past one line: the buttons in a row under the field, with Expand (#245); then
+            // the full panel in Write and in Preview (#229, #243), as tall as the Mac's pane allows.
+            AnyView(NavigationStack {
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                             drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: screen == .composerGrown
+                                 ? "Kettle's on.\nWho wants tea?"
+                                 : "Plan for **Friday**:\n\n- [ ] Ship the *glaze*\n- [ ] Ask Ada about `ladle-icons`\n- [x] Order pans\n\n> Keep it short."))))
+            }
+            .environment(\.shotPins, ShotPins(composer: screen == .composerFull ? .write : screen == .composerPreview ? .preview : nil)))
         case .voiceNote:
             // A recorded voice note on the draft, its waveform drawn at once (#235, #237, #241).
             AnyView(NavigationStack {

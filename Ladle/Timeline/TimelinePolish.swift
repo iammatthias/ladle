@@ -16,6 +16,8 @@ struct ShotPins: Hashable {
     var renaming: String?
     /// The timeline row drawn as the keyboard's (#219), by item id: a still has no hardware keyboard.
     var keyed: String?
+    /// The composer opened as its full panel, in Write or in Preview: a still can't press Expand.
+    var composer: ComposerPanel.Mode?
 }
 
 extension EnvironmentValues {
