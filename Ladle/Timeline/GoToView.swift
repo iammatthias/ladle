@@ -2,8 +2,8 @@ import ApronKit
 import SwiftUI
 
 /// apron-web's search dialog, Search Local History, with its two modes (#220, #224): rooms and
-/// threads (⌘K) and messages (⌘F), switched at the sheet's foot, in reach, or with either key
-/// inside it. (Above the field, as the web has it, it would sit over each mode's own navigation bar.)
+/// threads (⌘K) and messages (⌘F), switched by the segmented control under the title (#225), as
+/// a scope bar sits under a search field, or with either key inside it.
 struct FindSheet: View {
     enum Mode: String, Identifiable, CaseIterable {
         case rooms = "Rooms and Threads", messages = "Messages"
@@ -23,19 +23,10 @@ struct FindSheet: View {
         Group {
             switch mode {
             case .rooms:
-                GoToView(session: session, open: open, startingText: startingText, focusesField: focusesField)
+                GoToView(session: session, open: open, startingText: startingText, focusesField: focusesField, modes: $mode)
             case .messages:
-                SearchView(session: session, initial: ServerSession.searchStart(in: roomID), focusesField: focusesField)
+                SearchView(session: session, initial: ServerSession.searchStart(in: roomID), focusesField: focusesField, modes: $mode)
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Picker("Search", selection: $mode) {
-                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, Tokens.Space.s4)
-            .padding(.vertical, Tokens.Space.s2)
-            .background(Palette.chrome)
         }
         .background {
             HiddenShortcuts(actions: [.goTo, .searchHistory]) { mode = $0 == .goTo ? .rooms : .messages }
@@ -43,8 +34,24 @@ struct FindSheet: View {
     }
 }
 
-/// Search's rooms and threads (#220, #224): those this device knows of by name (`RoomFinder`),
-/// joined ones under Joined, the rest under Not joined, each drawn as the rooms list draws it.
+/// Search's two modes, under the title of whichever mode's navigation bar shows.
+struct FindModes: View {
+    @Binding var mode: FindSheet.Mode
+
+    var body: some View {
+        Picker("Search for", selection: $mode) {
+            ForEach(FindSheet.Mode.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, Tokens.Space.s4)
+        .padding(.bottom, Tokens.Space.s2)
+        .background(Palette.chrome)
+    }
+}
+
+/// Search's rooms and threads (#220, #224, #225): those this device knows of by name
+/// (`RoomFinder`), joined ones under Joined, the rest under Not joined, each heading with how
+/// many it holds, and each result as `FoundRoomRow`.
 /// `room:` narrows it to a room's threads, as → at the end of the field does on a highlighted
 /// room, and lists that room's threads you haven't joined from the server (`listThreads`), the
 /// line after the results saying how many; Backspace there takes the filter away. ↑ ↓ move the
@@ -64,11 +71,14 @@ struct GoToView: View {
     @Environment(\.openPreferences) private var openPreferences
     @Environment(\.fixedNow) private var fixedNow
     var focusesField = true
+    var modes: Binding<FindSheet.Mode>?
 
-    init(session: ServerSession, open: @escaping (String) -> Void, startingText: String = "", focusesField: Bool = true) {
+    init(session: ServerSession, open: @escaping (String) -> Void, startingText: String = "", focusesField: Bool = true,
+         modes: Binding<FindSheet.Mode>? = nil) {
         self.session = session
         self.open = open
         self.focusesField = focusesField
+        self.modes = modes
         _query = State(initialValue: startingText)
         _selection = State(initialValue: TextSelection(insertionPoint: startingText.endIndex))
     }
@@ -100,8 +110,6 @@ struct GoToView: View {
                             }
                         }
                     }
-                } footer: {
-                    Text(note(results)).formFooter()
                 }
                 .listRowBackground(Palette.raised)
                 ForEach([true, false], id: \.self) { joined in
@@ -109,12 +117,22 @@ struct GoToView: View {
                     if !rows.isEmpty {
                         Section {
                             ForEach(rows, id: \.room.id) { found in
-                                Button { pick(found.room.id) } label: { row(found.room, scoped: results.scope.count == 1, on: found.room.id == current?.id) }
+                                Button { pick(found.room.id) } label: {
+                                    FoundRoomRow(session: session, room: found.room, parts: LocalSearch.snippet(found.room.title, found: RoomFinder.wanted(parsed.text), width: 200),
+                                                 parent: results.scope.count == 1 ? nil : found.room.parentRoomID.map(session.title(of:)), now: fixedNow ?? .now)
+                                        .accessibilityAddTraits(found.room.id == current?.id ? .isSelected : [])
+                                }
                                     .buttonStyle(.plain)
                                     .listRowBackground(found.room.id == current?.id ? Palette.hover : Palette.raised)
                             }
                         } header: {
-                            Text(joined ? "Joined" : "Not joined").formHeader()
+                            HStack {
+                                Text(joined ? "Joined" : "Not joined")
+                                Spacer()
+                                Text(rows.count.formatted()).fontWeight(.regular)
+                            }
+                            .formHeader()
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }
@@ -131,6 +149,7 @@ struct GoToView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Palette.chrome)
+            .safeAreaInset(edge: .top, spacing: 0) { if let modes { FindModes(mode: modes) } }
             .navigationTitle("Search Local History")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -152,25 +171,6 @@ struct GoToView: View {
             }
             .onAppear { if focusesField { focused = true } }
         }
-    }
-
-    /// Under the field: how much was found, and where from.
-    private func note(_ results: RoomFinder.Results) -> String {
-        let scope = results.scope.first.map { " in \(session.title(of: $0.id))" } ?? ""
-        let count = results.total == 1 ? "1 match" : "\(results.total) matches"
-        let shown = results.total > results.rooms.count ? ", the first \(results.rooms.count) shown" : ""
-        return parsed.text.isEmpty && parsed.rooms.isEmpty
-            ? "Rooms and threads this device knows of, joined first."
-            : "\(count)\(scope)\(shown). Rooms and threads this device knows of."
-    }
-
-    /// A result as the rooms list draws it, with what matched marked and a thread's room under its
-    /// title where the search isn't that room's threads.
-    private func row(_ room: RoomFinder.KnownRoom, scoped: Bool, on: Bool) -> some View {
-        let parent = scoped ? nil : room.parentRoomID.map(session.title(of:))
-        let found = RoomRow.Found(room: room, parts: LocalSearch.snippet(room.title, found: RoomFinder.wanted(parsed.text), width: 200), parent: parent)
-        return RoomRow(session: session, roomID: room.id, isThread: room.isThread, isSelected: false, now: fixedNow ?? .now, found: found)
-            .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// The room `room:` names, whose threads you haven't joined the server lists: one, where the
@@ -245,5 +245,98 @@ struct GoToView: View {
     private func pick(_ id: String) {
         open(id)
         dismiss()
+    }
+}
+
+/// A room's or thread's result (apron-web #225): a # for a room, a hooked arrow for a thread or a
+/// private room's faces; its title with what matched marked, a lock if private, muted where it
+/// isn't joined; under it a thread's room, else what the room is about, and when one not joined
+/// was last active; at its end a bell-off when muted and what's new in it.
+struct FoundRoomRow: View {
+    let session: ServerSession
+    let room: RoomFinder.KnownRoom
+    let parts: [SnippetPart]
+    /// A thread's room, where the search isn't that room's threads.
+    let parent: String?
+    let now: Date
+
+    var body: some View {
+        let unread = session.unreadCount(in: room.id)
+        let mentions = session.mentionCount(in: room.id)
+        let muted = session.mute(of: room.id) != nil
+        let faced = !room.isThread && session.isPrivateRoom(room.id)
+        HStack(spacing: Tokens.Space.s3) {
+            Group {
+                if faced {
+                    Faces(session: session, people: session.faces(of: room.id))
+                } else {
+                    Image(systemName: room.isThread ? "arrow.turn.down.right" : "number").imageScale(.small)
+                }
+            }
+            .foregroundStyle(Palette.inkMuted)
+            .frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: Tokens.Space.s1) {
+                    Text(marked)
+                        .apText(.ui, room.joined ? .semibold : .regular)
+                        .foregroundStyle(room.joined ? Palette.ink : Palette.inkMuted)
+                        .lineLimit(1)
+                    if room.isPrivate, !faced { Lock() }
+                }
+                if let detail {
+                    EmojiText(text: detail, catalog: session.emojiCatalog, role: .sm)
+                        .apText(.sm).foregroundStyle(Palette.inkMuted).lineLimit(1)
+                }
+            }
+            Spacer(minLength: Tokens.Space.s2)
+            if muted { MutedBell() }
+            if mentions > 0 {
+                UnreadCount(count: mentions, mentions: true, quiet: muted)
+            } else if unread > 0 {
+                UnreadCount(count: unread, quiet: muted)
+            }
+        }
+        .padding(.vertical, Tokens.Space.s1)
+        .frame(minHeight: Tokens.Size.touchTarget)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(unread: unread, mentions: mentions, muted: muted))
+        .task(id: session.server?.emojiCatalogURL) { await session.loadEmojiCatalog(for: room.description) }
+    }
+
+    /// The title with each run that matched marked, as the web's `<mark>`.
+    private var marked: AttributedString {
+        parts.reduce(into: AttributedString()) { text, part in
+            var run = AttributedString(part.text)
+            if part.match { run.backgroundColor = Palette.accentSoft }
+            text += run
+        }
+    }
+
+    private var lastActive: Date? {
+        room.joined ? nil : room.activeID.map { Date(timeIntervalSince1970: (Double($0.text) ?? 0) / 1000) }
+    }
+
+    /// A thread's room, else what the room is about; and when one not joined was last active.
+    private var detail: AttributedString? {
+        let place = parent.map { AttributedString("in \($0)") } ?? room.description.map { descriptionText($0, session.emojiCatalog) }
+        let ago = lastActive.map { LastActive.words($0, now: now) }.map { $0 == "now" ? "active now" : "active \($0) ago" }
+        let lines = [place, ago.map { AttributedString($0) }].compactMap { $0 }
+        guard var text = lines.first else { return nil }
+        for line in lines.dropFirst() { text += AttributedString(" · ") + line }
+        return text
+    }
+
+    private func spoken(unread: Int, mentions: Int, muted: Bool) -> String {
+        var words = [room.title, room.isThread ? "thread" : "room"]
+        if let parent { words.append("in \(parent)") }
+        if room.isPrivate { words.append("private") }
+        if muted { words.append("muted") }
+        if mentions > 0 { words.append("\(mentions) \(mentions == 1 ? "mention" : "mentions") of you") }
+        if unread > 0 { words.append("\(unread) new") }
+        if !room.joined { words.append("not joined") }
+        if let lastActive { words.append("last active \(lastActive.formatted(.relative(presentation: .named)))") }
+        if parent == nil, let description = room.description { words.append(EmojiKeys.spoken(description, catalog: session.emojiCatalog)) }
+        return words.joined(separator: ", ")
     }
 }

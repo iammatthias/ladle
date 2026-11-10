@@ -24,10 +24,13 @@ struct SearchView: View {
     /// The field takes the keyboard as the sheet opens. The renderer turns it off: on Mac
     /// Catalyst a focused field selects all of itself, which would hide the suggestions.
     var focusesField = true
+    /// Search's modes under the title, when it is one of `FindSheet`'s.
+    var modes: Binding<FindSheet.Mode>?
 
-    init(session: ServerSession, initial: String, focusesField: Bool = true) {
+    init(session: ServerSession, initial: String, focusesField: Bool = true, modes: Binding<FindSheet.Mode>? = nil) {
         self.session = session
         self.focusesField = focusesField
+        self.modes = modes
         _query = State(initialValue: initial)
         _selection = State(initialValue: TextSelection(insertionPoint: initial.endIndex))
     }
@@ -90,6 +93,7 @@ struct SearchView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Palette.chrome)
+            .safeAreaInset(edge: .top, spacing: 0) { if let modes { FindModes(mode: modes) } }
             .navigationTitle("Search Local History")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
