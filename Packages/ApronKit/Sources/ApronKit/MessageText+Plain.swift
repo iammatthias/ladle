@@ -11,21 +11,38 @@ extension MessageText {
         let text = TextDirection.withoutOverrides(body?["text"]?.stringValue ?? "")
         guard !text.isEmpty, body?["format"]?.stringValue == "markdown" else { return roleChips(text) }
         let breaking = text.replacingOccurrences(of: "\n", with: "  \n")
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full)
+        var options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full)
+        options.appliesSourcePositionAttributes = true
         guard let parsed = try? AttributedString(markdown: breaking, options: options) else { return text }
+        let lines = TaskList.lines(of: breaking).map { Array($0.utf8) }
         var out = ""
         var block: Int?
         for run in parsed.runs {
             let id = run.presentationIntent?.components.first?.identity
             if let block, id != block { out += "\n" }
+            let starts = id != block
             block = id
-            let written = String(parsed[run.range].characters)
+            var written = String(parsed[run.range].characters)
+            if starts, let marker = taskMarker(run, written, lines) { written.removeFirst(marker) }
             let code = run.inlinePresentationIntent?.contains(.code) == true
                 || run.presentationIntent?.components.contains { if case .codeBlock = $0.kind { true } else { false } } == true
             out += code ? written : roleChips(written)
         }
-        let lines = out.split(separator: "\n", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }
-        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        return out.split(separator: "\n", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// The length of a task list item's marker that starts this run of a list item's paragraph,
+    /// as `BlockReader` finds it. A marker that ends its paragraph has no space after it (the
+    /// paragraph's trailing spaces are gone), so it stays text.
+    private static func taskMarker(_ run: AttributedString.Runs.Run, _ written: String, _ lines: [[UInt8]]) -> Int? {
+        guard let components = run.presentationIntent?.components, case .paragraph? = components.first?.kind,
+              case .listItem? = components.dropFirst().first?.kind, run.inlinePresentationIntent?.contains(.code) != true,
+              let position = run.markdownSourcePosition, lines.indices.contains(position.startLine - 1),
+              lines[position.startLine - 1].indices.contains(position.startColumn - 1),
+              lines[position.startLine - 1][position.startColumn - 1] == UInt8(ascii: "["),
+              let marker = TaskList.marker(written), marker.length < written.count || written.last?.isWhitespace == true else { return nil }
+        return marker.length
     }
 
     /// What a body's embeds are, in a word, for a preview of a message with no text (a quote, a

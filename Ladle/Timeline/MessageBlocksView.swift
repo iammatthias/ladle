@@ -5,8 +5,8 @@ import UIKit
 /// A body's blocks (`MessageText.blocks`) as apron-web's message markdown shows them: paragraphs
 /// and headings as `EmojiText`, quotes with a rule at their edge, lists with their bullets or
 /// numbers, code (highlighted where `CodeHighlighter` knows its language) and tables scrolling
-/// sideways inside the message rather than widening it, and each markdown image as a block under
-/// the media gate. Text keeps the caller's role and color,
+/// sideways inside the message rather than widening it, task list items with a check in their
+/// bullet's place (`TaskCheck`), and each markdown image as a block under the media gate. Text keeps the caller's role and color,
 /// and follows Dynamic Type.
 struct MessageBlocksView: View {
     let blocks: [MessageBlock]
@@ -15,6 +15,9 @@ struct MessageBlocksView: View {
     /// Where images may load from; without one (no server yet), an image is its alt text, linked.
     var gate: MediaGate?
     var settings: MediaSettings?
+    /// Ticks or clears a task list item's check, where you may (your own message); without it the
+    /// checks show read-only, their rings dashed.
+    var onTask: ((MessageTask) -> Void)?
 
     var body: some View {
         stack(blocks)
@@ -44,9 +47,18 @@ struct MessageBlocksView: View {
             VStack(alignment: .leading, spacing: Tokens.Space.s1) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s1) {
-                        Text(ordered ? "\(start + index)." : "•").apText(role).monospacedDigit().foregroundStyle(Palette.inkMuted)
+                        if let task = item.task {
+                            TaskCheck(task: task, role: role, onTask: onTask)
+                            stack(item.blocks).foregroundStyle(task.done ? Palette.inkMuted : Palette.ink)
+                        } else {
+                            // In a list with tasks, an item's text lines up with theirs.
+                            ZStack {
+                                if items.contains(where: { $0.task != nil }) { Text(Image(systemName: "circle")).apText(role).hidden() }
+                                Text(ordered ? "\(start + index)." : "•").apText(role).monospacedDigit().foregroundStyle(Palette.inkMuted)
+                            }
                             .accessibilityHidden(!ordered)
-                        stack(item)
+                            stack(item.blocks)
+                        }
                     }
                 }
             }
@@ -128,6 +140,30 @@ struct MessageBlocksView: View {
                 .padding(.vertical, Tokens.Space.s2)
                 .frame(minWidth: 48, maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
                 .gridColumnAlignment(alignment)
+        }
+    }
+}
+
+/// A task list item's check in its bullet's place, as apron-web's `.ap-task`: a ring, filled green
+/// with a tick once done, on the first line's baseline so it centres on the text's capitals.
+/// Where you may tick it, a tap saves it; elsewhere the ring is dashed and the check dimmed.
+private struct TaskCheck: View {
+    let task: MessageTask
+    let role: TextRole
+    let onTask: ((MessageTask) -> Void)?
+
+    var body: some View {
+        let symbol = task.done ? "checkmark.circle.fill" : onTask == nil ? "circle.dashed" : "circle"
+        let check = Text(Image(systemName: symbol)).apText(role)
+            .foregroundStyle(task.done ? Palette.ok : Palette.lineStrong)
+            .opacity(task.done && onTask == nil ? 0.6 : 1)
+        if let onTask {
+            Button { onTask(task) } label: { check }
+                .buttonStyle(.plain)
+                .accessibilityLabel(task.done ? "Done" : "Not done")
+                .accessibilityHint(task.done ? "Marks it not done" : "Marks it done")
+        } else {
+            check.accessibilityLabel(task.done ? "Done" : "Not done")
         }
     }
 }

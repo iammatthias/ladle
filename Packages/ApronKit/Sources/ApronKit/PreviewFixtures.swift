@@ -326,6 +326,17 @@ public enum PreviewFixtures {
     Raw <b>HTML</b> stays text.
     """
 
+    /// A task list as people post them: ticked and not, nested, a mention in an item, and a long
+    /// item that wraps under its first line.
+    private static let everyTask = """
+    Before the cut, @Ada:
+    - [x] Bump the version
+    - [ ] Check the origin on **home** and the demo, then write down what each server answered
+      - [x] home
+      - [ ] demo @Ada
+    - Release notes, after
+    """
+
     private static let everyLanguage = """
     ```python
     @retry(times=3)
@@ -603,6 +614,7 @@ public enum PreviewFixtures {
                 line(-401, "ada", everyInline, mentions: ["sam"]),
                 line(-400, "ada", everyBlock),
                 line(-399, "bram", everyLanguage),
+                line(-398, "sam", everyTask, mentions: ["ada"]),
             ]),
             "remote": history("remote", [
                 line(-410, "bram", "The walkthrough, hosted elsewhere.",

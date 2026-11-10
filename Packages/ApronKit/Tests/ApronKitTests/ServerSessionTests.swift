@@ -2073,6 +2073,47 @@ final class ServerSessionTests: XCTestCase {
         try await edit.value
     }
 
+    func testTickingATaskSavesTheTextWithOnlyItsMarkerChangedOverAnUnconfirmedEdit() async throws {
+        let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms"])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "200", "log_id": "200", "room_id": "general", "from": ["user_id": "mia"],
+            "body": ["text": "- [ ] Foo\n- [ ] Bar", "format": "markdown", "mentions": ["ada"]],
+        ]])
+        await eventually("message installed") { session.store.message(LogID("200")!) != nil }
+        let original = try XCTUnwrap(session.store.message(LogID("200")!))
+        XCTAssertTrue(session.mayCheckTasks(original))
+        let first = Task { try await session.toggleTask(in: original, line: 0, done: true) }
+        let sent = await frame(socket, 2)
+        XCTAssertEqual(sent, #"{"id":"c3","method":"message","params":{"body":{"format":"markdown","mentions":["ada"],"text":"- [x] Foo\n- [ ] Bar"},"message_id":"200","room_id":"general"}}"#)
+        let second = Task { try await session.toggleTask(in: original, line: 1, done: true) }
+        let next = await frame(socket, 3)
+        XCTAssertEqual(next, #"{"id":"c4","method":"message","params":{"body":{"format":"markdown","mentions":["ada"],"text":"- [x] Foo\n- [x] Bar"},"message_id":"200","room_id":"general"}}"#,
+                       "the second tick goes on top of the first, not yet echoed")
+        await socket.deliver(["id": "c3", "result": [:]])
+        await socket.deliver(["id": "c4", "result": [:]])
+        let saved = try await (first.value, second.value)
+        XCTAssertEqual(saved.0, true)
+        XCTAssertEqual(saved.1, true)
+        let again = try await session.toggleTask(in: original, line: 0, done: true)
+        XCTAssertFalse(again, "already as asked: nothing to save")
+        let none = try await session.toggleTask(in: original, line: 5, done: true)
+        XCTAssertFalse(none, "no task on that line")
+    }
+
+    func testOnlyTheSenderTicksAMessagesTasksWithoutEditors() async throws {
+        let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms"])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "200", "log_id": "200", "room_id": "general", "from": ["user_id": "bob"],
+            "body": ["text": "- [ ] Foo @mia", "format": "markdown", "mentions": ["mia"]],
+        ]])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "201", "log_id": "201", "room_id": "general", "from": ["user_id": "mia"], "body": ["text": "- [ ] plain"],
+        ]])
+        await eventually("messages installed") { session.store.message(LogID("201")!) != nil }
+        XCTAssertFalse(session.mayCheckTasks(try XCTUnwrap(session.store.message(LogID("200")!))), "Bob's, though it mentions you")
+        XCTAssertFalse(session.mayCheckTasks(try XCTUnwrap(session.store.message(LogID("201")!))), "a plain body has no checks")
+    }
+
     func testEditWritesNoExtToAServerWithoutIt() async throws {
         let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms"])
         await socket.deliver(["method": "message", "params": [

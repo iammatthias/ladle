@@ -25,6 +25,8 @@ struct MessageRow: View {
     var onClearReminder: () -> Void = {}
     var onReact: (String) -> Void = { _ in }
     var onAddReaction: () -> Void = {}
+    /// Ticks a task list item of your own message (`ServerSession.toggleTask`).
+    var onTask: (MessageTask) -> Void = { _ in }
     var onJump: (LogID) -> Void = { _ in }
     /// Opens the sender's profile card, from their avatar or name.
     var onProfile: () -> Void = {}
@@ -154,7 +156,8 @@ struct MessageRow: View {
     @ViewBuilder
     private func content(_ row: MessageRowModel) -> some View {
         if !row.blocks.isEmpty {
-            MessageBlocksView(blocks: row.blocks, catalog: session.emojiCatalog, gate: session.mediaGate, settings: session.mediaSettings)
+            MessageBlocksView(blocks: row.blocks, catalog: session.emojiCatalog, gate: session.mediaGate, settings: session.mediaSettings,
+                              onTask: pending == nil && session.mayCheckTasks(message) ? onTask : nil)
                 .apText(.body)
                 .environment(\.textFace, .chat)
                 .foregroundStyle(Palette.ink)

@@ -830,6 +830,7 @@ struct TimelineView: View {
                            onClearReminder: { reminding.forget(message) },
                            onReact: { emoji in perform("Reacting…") { try await session.toggleReaction(emoji, on: message.messageID) } },
                            onAddReaction: { reacting = message },
+                           onTask: { task in perform("Saving…") { try await session.toggleTask(in: message, line: task.line, done: !task.done) } },
                            onJump: { target in
                                // A quoted message the timeline holds scrolls into view; one it
                                // doesn't (older, or in a hole) is revealed as its link would be.

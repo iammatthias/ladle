@@ -1657,7 +1657,7 @@ public final class ServerSession {
 
     /// Sends a save that keeps the message in its room, showing it at once (`pendingEdits`) and
     /// taking it back if the server refuses it or the connection drops first.
-    private func save(_ snapshot: MessageSnapshot, in roomID: String) async throws {
+    func save(_ snapshot: MessageSnapshot, in roomID: String) async throws {
         try require("edit")
         let stored = store.message(snapshot.messageID)
         if let stored { pendingEdits[snapshot.messageID] = PendingEdit(base: stored.logID, shown: snapshot) }

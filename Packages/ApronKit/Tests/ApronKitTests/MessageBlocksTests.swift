@@ -15,7 +15,10 @@ final class MessageBlocksTests: XCTestCase {
             case .heading(let level, let text): "<h\(level)>\(inline(text))</h\(level)>"
             case .quote(let inner): "<blockquote>\(markup(inner))</blockquote>"
             case .list(let ordered, let start, let items):
-                (ordered ? "<ol start=\(start)>" : "<ul>") + items.map { "<li>\(markup($0))</li>" }.joined() + (ordered ? "</ol>" : "</ul>")
+                (ordered ? "<ol start=\(start)>" : "<ul>") + items.map { item in
+                    let task = item.task.map { " task=\($0.done ? "x" : "_")@\($0.line)" } ?? ""
+                    return "<li\(task)>\(markup(item.blocks))</li>"
+                }.joined() + (ordered ? "</ol>" : "</ul>")
             case .code(let language, let text): "<pre\(language.map { " lang=\($0)" } ?? "")>\(text)</pre>"
             case .rule: "<hr>"
             case .table(let table):
@@ -48,6 +51,33 @@ final class MessageBlocksTests: XCTestCase {
         XCTAssertEqual(md("one\ntwo\n\nthree"), "<p>one\ntwo</p><p>three</p>", "a blank line typed in the composer splits paragraphs (#208)")
         XCTAssertEqual(md("```\na\nb\n```"), "<pre>a\nb</pre>")
         XCTAssertEqual(md("hard  \nbreak"), "<p>hard\nbreak</p>")
+    }
+
+    func testTaskListItemsAreChecksWithTheLineTheirMarkerIsOn() {
+        XCTAssertEqual(md("Todo:\n\n- [ ] Foo\n- [x] Bar\n- [X] Baz"),
+                       "<p>Todo:</p><ul><li task=_@2><p>Foo</p></li><li task=x@3><p>Bar</p></li><li task=x@4><p>Baz</p></li></ul>")
+        XCTAssertEqual(md("> - a\n>   - [ ] **deep**"), "<blockquote><ul><li><p>a</p><ul><li task=_@1><p>**deep**</p></li></ul></li></ul></blockquote>")
+        XCTAssertEqual(md("- [ ] a\n  - [x] b\n  - c\n\n1. [x] ordered"),
+                       "<ul><li task=_@0><p>a</p><ul><li task=x@1><p>b</p></li><li><p>c</p></li></ul></li></ul><ol start=1><li task=x@4><p>ordered</p></li></ol>")
+        XCTAssertEqual(md("- [x] two\n  lines"), "<ul><li task=x@0><p>two\nlines</p></li></ul>")
+    }
+
+    func testAMentionInATaskIsMarkedAsAnywhere() {
+        XCTAssertEqual(md("Lunch, @bob:\n- [x] soup @bob\n- [ ] salad", mentions: ["bob": "Bob"]),
+                       "<p>Lunch, [{@bob}](apron:?user=bob):</p><ul><li task=x@1><p>soup [{@bob}](apron:?user=bob)</p></li><li task=_@2><p>salad</p></li></ul>")
+    }
+
+    func testAnythingElseLikeATaskStaysText() {
+        for source in ["- [ ]", "- [ ]   ", "* [X]", "- [y] no", "- [x]no", "[ ] not a list", "- `[ ]` code", "- \\[ ] escaped", "- > [ ] x", "```\n- [ ] step\n```", "    - [ ] code"] {
+            XCTAssertFalse(md(source).contains("task="), source)
+        }
+        XCTAssertEqual(md("- [ ]"), "<ul><li><p>[ ]</p></li></ul>")
+        XCTAssertEqual(md("- \\[ ] escaped"), "<ul><li><p>[ ] escaped</p></li></ul>")
+        XCTAssertEqual(Self.markup(MessageText.blocks(["text": "- [ ] Foo"])), "<p>- [ ] Foo</p>", "a plain body has no checks")
+    }
+
+    func testAChecksTextReadsWithoutItsMarker() {
+        XCTAssertEqual(String(MessageText.attributed(["text": "- [ ] Foo\n- [x] Bar", "format": "markdown"]).characters), "Foo\nBar")
     }
 
     func testEveryBlockCommonMarkHas() {

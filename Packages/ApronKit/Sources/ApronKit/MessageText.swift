@@ -24,7 +24,8 @@ public enum MessageText {
         guard body?["format"]?.stringValue == "markdown" else {
             return text.isEmpty ? [] : [.paragraph(decorated(AttributedString(text), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you))]
         }
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
+        var options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
+        options.appliesSourcePositionAttributes = true
         guard var parsed = try? AttributedString(markdown: text, options: options) else {
             return [.paragraph(decorated(AttributedString(text), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you))]
         }
@@ -33,7 +34,7 @@ public enum MessageText {
             hard.inlinePresentationIntent = nil
             parsed.replaceSubrange(run.range, with: hard)
         }
-        return BlockReader.blocks(parsed).map { $0.mapText { decorated($0, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you) } }
+        return BlockReader.blocks(parsed, source: text).map { $0.mapText { decorated($0, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you) } }
     }
 
     /// The body's blocks as one string (`MessageBlock.flattened`), for its runs.

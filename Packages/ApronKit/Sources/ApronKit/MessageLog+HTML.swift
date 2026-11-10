@@ -17,13 +17,18 @@ extension MessageLog {
             case .quote(let inner): "<blockquote>\(render(inner))</blockquote>"
             case .list(let ordered, let start, let items):
                 (ordered ? (start == 1 ? "<ol>" : "<ol start=\"\(start)\">") : "<ul>")
-                    + items.map { "<li>\(render($0))</li>" }.joined() + (ordered ? "</ol>" : "</ul>")
+                    + items.map { "<li>\(check($0.task))\(render($0.blocks))</li>" }.joined() + (ordered ? "</ol>" : "</ul>")
             case .code(_, let text): "<pre><code>\(escaped(text))</code></pre>"
             case .rule: "<hr>"
             case .table(let table): tableHTML(table)
             case .image(let image): "<p><img src=\"\(escaped(image.url.absoluteString))\" alt=\"\(escaped(image.alt))\"></p>"
             }
         }.joined()
+    }
+
+    private static func check(_ task: MessageTask?) -> String {
+        guard let task else { return "" }
+        return task.done ? "<input type=\"checkbox\" checked disabled>" : "<input type=\"checkbox\" disabled>"
     }
 
     private static func tableHTML(_ table: MessageTable) -> String {
