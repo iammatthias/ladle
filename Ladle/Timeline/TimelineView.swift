@@ -1479,7 +1479,11 @@ struct PinnedDescription: View {
                 .padding(.vertical, Tokens.Space.s2)
                 .contentShape(Rectangle())
                 .onTapGesture { if clipped || open { open.toggle() } }
-                .accessibilityAction(named: open ? "Show less of the description" : "Show the whole description") { open.toggle() }
+                .accessibilityActions {
+                    if clipped || open {
+                        Button(open ? "Show less of the description" : "Show the whole description") { open.toggle() }
+                    }
+                }
         }
         .padding(.trailing, Tokens.Size.touchTarget)
         .overlay(alignment: .topTrailing) {

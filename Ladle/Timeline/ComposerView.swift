@@ -47,6 +47,7 @@ struct ComposerView: View {
     /// Each change puts the keyboard back in the field: Escape or ↓ from the messages.
     var focusRequest = 0
     @FocusState private var focused: Bool
+    @State private var selection: TextSelection?
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var importingFiles = false
@@ -160,6 +161,10 @@ struct ComposerView: View {
         }
         .task(id: typingEmoji) { if typingEmoji { await session.loadEmojiCatalog() } }
         .onChange(of: draft.field.text, initial: true) { cursor.follow(draft.field.query, text: draft.field.text) }
+        .onChange(of: draft.field.text) { old, new in
+            // A line break on a list item carries the list on; `-[] ` becomes a checkbox (#243).
+            if !isCommand, let edit = ListContinue.typed(from: old, to: new) { apply(edit) }
+        }
         .onChange(of: draft.field.text) {
             // Typing in the composer, never the editor, says so (§4.6), as the web's `composerInput`.
             // An emptied field is most often a sent one, which the message itself ends.
@@ -277,7 +282,7 @@ struct ComposerView: View {
                 .background(Palette.hover, in: Capsule())
                 .accessibilityLabel("Command, sent to the server, not posted")
         }
-        TextField(placeholder, text: $draft.field.text, axis: .vertical)
+        TextField(placeholder, text: $draft.field.text, selection: $selection, axis: .vertical)
             .apText(isCommand ? .ui : .field, mono: isCommand)
             .foregroundStyle(Palette.ink)
             .lineLimit(1 ... 8)
@@ -547,6 +552,14 @@ struct ComposerView: View {
         case .emoji(let found): draft.field.insert(found[index])
         case .rooms(let found): draft.field.insert(room: found[index].id)
         }
+    }
+
+    /// Puts a formatting or list change in the field: its text, then its selection.
+    private func apply(_ edit: TextEdit) {
+        draft.field.text = edit.text
+        let text = edit.text
+        let start = String.Index(utf16Offset: edit.start, in: text), end = String.Index(utf16Offset: edit.end, in: text)
+        selection = edit.isCaret ? TextSelection(insertionPoint: start) : TextSelection(range: start ..< end)
     }
 
     private func send() {
