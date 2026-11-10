@@ -293,13 +293,13 @@ final class ConnectionTests: XCTestCase {
         await connection.close()
     }
 
-    func testAFrameOverSixteenKiBFailsWithoutBeingSent() async throws {
+    func testAFrameOver256KiBFailsWithoutBeingSent() async throws {
         let (connection, transport) = makeConnection()
         await transport.deliver(greeting)
         _ = try await connection.connect()
         do {
-            _ = try await connection.request("message", params: ["body": ["text": .string(String(repeating: "é", count: 8_200))]])
-            XCTFail("a frame over 16 KiB is refused")
+            _ = try await connection.request("message", params: ["body": ["text": .string(String(repeating: "é", count: 131_100))]])
+            XCTFail("a frame over 256 KiB is refused")
         } catch let error as RPCError {
             XCTAssertEqual(error.code, RPCError.Code.tooLarge)
         }
@@ -313,6 +313,29 @@ final class ConnectionTests: XCTestCase {
         var outgoing = transport.sent.makeAsyncIterator()
         let first = await outgoing.next()
         XCTAssertEqual(first, #"{"id":"c2","method":"me"}"#, "nothing refused reached the wire")
+        await connection.close()
+    }
+
+    func testA32KiBFrameWith16KiBOfTextGoesOutAndComesInWhole() async throws {
+        let (connection, transport) = makeConnection()
+        await transport.deliver(greeting)
+        _ = try await connection.connect()
+        // 16 KiB of text that JSON escapes to twice its size: the demo's largest message, in its largest frame.
+        let text = String(repeating: "\"\\", count: 8_192)
+        XCTAssertEqual(text.utf8.count, 16_384)
+        _ = try await connection.send("message", params: ["room_id": "general", "body": ["text": .string(text)]])
+        var outgoing = transport.sent.makeAsyncIterator()
+        let next = await outgoing.next()
+        let sent = try XCTUnwrap(next)
+        XCTAssertEqual(sent.utf8.count, 32_848, "a frame past 16 KiB is sent")
+        await transport.deliver(["method": "message", "params": ["message_id": "100", "log_id": "100", "room_id": "general",
+                                                                 "from": ["user_id": "alice"], "body": ["text": .string(text)]]])
+        var received: WireNotification?
+        for await notification in connection.notifications where notification.method == "message" {
+            received = notification
+            break
+        }
+        XCTAssertEqual(received?.params?["body"]?["text"]?.stringValue, text, "the whole text, to the byte")
         await connection.close()
     }
 

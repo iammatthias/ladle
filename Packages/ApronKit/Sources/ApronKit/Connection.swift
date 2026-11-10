@@ -23,8 +23,10 @@ public actor Connection {
     /// frames it has not processed (1008 "Too many pending frames"), and its guide asks for fewer
     /// than 8 outstanding requests, and one `history` at a time.
     public static let maxOutstanding = 7
-    /// The largest frame Cloudflare's server reads; a larger one closes the connection (1009).
-    public static let maxFrameBytes = 16_384
+    /// The largest frame sent: what every implementation should accept (§1, §5.6). No server
+    /// states its own limit, and they differ (the demo reads 32 KiB, aprond 16 KiB by default,
+    /// closing with 1009 past it), so a frame between theirs and this is the server's to refuse.
+    public static let maxFrameBytes = 262_144
     /// The longest request `id` it takes.
     public static let maxIDBytes = 128
 

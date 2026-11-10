@@ -37,6 +37,22 @@ final class LimitsIntegrationTests: XCTestCase {
         return session
     }
 
+    func testSixteenKiBOfTextInAThirtyTwoKiBFrameGoesBothWaysAsTheDemoTakesIt() async throws {
+        let server = try await Aprond.start(["--frame.max-bytes", "32768", "--frame.max-text-bytes", "16384"])
+        servers.append(server)
+        let writer = session(server)
+        let reader = session(server)
+        try await waitFor("connected") { writer.status == .signedOut && reader.status == .signedOut }
+        try await writer.signIn(.guest(name: nil))
+        try await reader.signIn(.guest(name: nil))
+        try await reader.open("general")
+        // JSON escapes a third of it, so the frame is about 22 KiB: past 16 KiB, within 32.
+        let text = String(repeating: "\"ab", count: 5_461) + "!"
+        XCTAssertEqual(text.utf8.count, 16_384)
+        _ = try await writer.send(text, in: "general")
+        try await waitFor("the reader has it, whole") { reader.timeline("general").last?.body?["text"]?.stringValue == text }
+    }
+
     func testHistoryPagesPastTheMinutesRateWaitOutTheirRefusal() async throws {
         // Fifteen pages a minute, all at once: each page past them waits up to 4 s for the next.
         let server = try await Aprond.start(["--limit.history-per-minute", "15", "--limit.history-burst", "15"])

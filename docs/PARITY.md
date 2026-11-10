@@ -596,7 +596,7 @@ These have no apron-web counterpart. They stay.
 - Device-side link previews through LinkPresentation, behind a setting (`Timeline/FetchedLinkCard.swift`).
 - A QR scanner that fills in a server and token (`Servers/QRScannerView.swift`).
 - Share Apron links through the share sheet (`ShareLink` in `Timeline/TimelineView.swift`).
-- Frame and request limits checked before sending: 16 KiB frames, 128-byte ids, 8 requests in flight (`Kit/Connection.swift`).
+- Frame and request limits checked before sending: 256 KiB frames (§1's floor; no server states its own, the demo reads 32 KiB and aprond 16 KiB by default), 128-byte ids, 8 requests in flight (`Kit/Connection.swift`). Frames coming in have no limit of Ladle's: URLSession's 1 MiB default is the only one.
 - Close codes acted on: stop on revoked credentials, wait on 1013 (`Kit/ServerSession.swift`).
 - New Room offered only where the server permits it (`Kit/ServerSession.swift`, `mayCreateRooms`).
 - ⇧⌘M toggles Members, and ⌘Return always sends (`Timeline/TimelineView.swift`, `Timeline/ComposerView.swift`).
