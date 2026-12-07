@@ -16,7 +16,7 @@ APRON_REQUIRE_SERVER=1 swift test --package-path Packages/ApronKit              
 ./build.sh test                                # app tests on the "Ladle iPhone" simulator
 ```
 
-`AGENTS.md` has the layout, the rules, and the sign-in design.
+`AGENTS.md` has the rules; `docs/IDENTITY-NOTES.md` has the sign-in design.
 
 The Ferrous and Gumball themes use the faces apron-web carries for them, bundled in
 `Ladle/Fonts`: Recursive (The Recursive Project Authors, https://github.com/arrowtype/recursive) and Nunito (The
