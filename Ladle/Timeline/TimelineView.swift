@@ -319,7 +319,7 @@ struct TimelineView: View {
                         ComposerView(session: session, roomID: roomID, draft: draft, staging: drafts.staging, onSend: send,
                                      onHeld: { dismissedWaits = [] }, onProblem: { problem = $0 },
                                      live: composingLive, onStopLive: session.server?.has("edit") == true ? { session.stopLiveTyping() } : nil,
-                                     onToMessages: { step(.previous, from: nil) }, focusRequest: composerFocus, paneHeight: paneHeight)
+                                     onToMessages: { step(.previous, from: nil) }, onJump: jump(to:), focusRequest: composerFocus, paneHeight: paneHeight)
                     }
                 }
                 .background(Palette.timeline)
@@ -809,6 +809,16 @@ struct TimelineView: View {
         .padding(.top, state == nil && problem == nil && feedback.current?.kind != .error && session.unavailableMessage == nil ? 0 : Tokens.Space.s2)
     }
 
+    /// A quoted or edited message the timeline holds scrolls into view; one it doesn't (older, or
+    /// in a hole) is revealed as its link would be.
+    private func jump(to target: LogID) {
+        if session.timeline(roomID).contains(where: { $0.messageID == target }) {
+            jumpTarget = target.text
+        } else {
+            focus = ApronLink(server: session.record.url, room: roomID, message: target)
+        }
+    }
+
     @ViewBuilder
     private func row(_ item: TimelineItem, receipts: [LogID: [Reader]], join: MentionJoin) -> some View {
         switch item {
@@ -832,21 +842,19 @@ struct TimelineView: View {
                            onReact: { emoji in react(emoji, on: message) },
                            onAddReaction: { reacting = message },
                            onTask: { task in perform("Saving…") { try await session.toggleTask(in: message, line: task.line, done: !task.done) } },
-                           onJump: { target in
-                               // A quoted message the timeline holds scrolls into view; one it
-                               // doesn't (older, or in a hole) is revealed as its link would be.
-                               if session.timeline(roomID).contains(where: { $0.messageID == target }) {
-                                   jumpTarget = target.text
-                               } else {
-                                   focus = ApronLink(server: session.record.url, room: roomID, message: target)
-                               }
-                           },
+                           onJump: jump(to:),
                            onProfile: { profile = ProfileRequest(user: message.from, roomID: roomID) },
                            seenBy: editing?.field.editing?.messageID == message.messageID ? [] : receipts[message.messageID] ?? [])
                     .allowsHitTesting(picking == nil)
             }
             .padding(.horizontal, Tokens.Space.s2)
             .padding(.top, continues ? 0 : Tokens.Space.s3)
+            .background {
+                // The message being edited in the composer, marked as the web's `ap-msg-editing` (#368).
+                if editing?.field.editing?.messageID == message.messageID {
+                    Rectangle().fill(Palette.accentSoft).overlay(alignment: .leading) { Rectangle().fill(Palette.accent).frame(width: 2) }
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { if picking != nil, stored, session.maySelect(message, in: roomID) { toggle(message.messageID) } }
             .focusable(interactions: .activate)

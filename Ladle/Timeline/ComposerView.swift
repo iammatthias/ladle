@@ -50,6 +50,8 @@ struct ComposerView: View {
     var onStopLive: (() -> Void)?
     /// ↑ in the empty field (#218): the keyboard goes up to the messages.
     var onToMessages: (() -> Void)?
+    /// A tap on the tab goes to the message replied to or edited (#368).
+    var onJump: ((LogID) -> Void)?
     /// Each change puts the keyboard back in the field: Escape or ↓ from the messages.
     var focusRequest = 0
     /// The conversation pane's height, which the full panel takes three quarters of.
@@ -98,24 +100,6 @@ struct ComposerView: View {
                     .padding(.bottom, Tokens.Space.s1)
             }
             if live { liveLine }
-            if draft.field.mode != .new {
-                HStack(spacing: Tokens.Space.s2) {
-                    targetLine
-                        .apText(.ui)
-                        .foregroundStyle(Palette.inkMuted)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Button("Cancel", systemImage: "xmark") {
-                        if draft.field.isEdit { draft = ComposerDraft() } else { draft.field.mode = .new }
-                    }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(Palette.inkMuted)
-                        .touchTarget()
-                        .keyboardShortcut(.cancelAction)
-                }
-                .padding(.leading, Tokens.Space.s4)
-                .padding(.trailing, Tokens.Space.s2)
-            }
             if let edit = draft.field.edit, let reply = edit.replyTo {
                 HStack(spacing: Tokens.Space.s2) {
                     replyLine(reply)
@@ -157,6 +141,7 @@ struct ComposerView: View {
             } else if !draft.files.isEmpty {
                 AttachmentTray(files: $draft.files)
             }
+            if let tab = session.composerTab(for: draft.field.mode) { tabView(tab) }
             Group {
                 if case .recording(let since) = recorder.state {
                     RecordingBar(since: since, cancel: { recorder.cancel() }, done: {
@@ -188,11 +173,11 @@ struct ComposerView: View {
             .padding(.vertical, Tokens.Space.s1)
             .padding(.leading, canAttach ? Tokens.Space.s1 : Tokens.Space.s3)
             .padding(.trailing, Tokens.Space.s1)
-            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.lg))
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.lg).strokeBorder(focused ? Palette.accent : Palette.lineStrong))
+            .background(Palette.raised, in: fieldShape)
+            .overlay(fieldShape.strokeBorder(focused ? Palette.accent : Palette.lineStrong))
             .opacity(canWrite ? 1 : Tokens.Opacity.disabled)
             .padding(.horizontal, Tokens.Space.s4)
-            .padding(.top, Tokens.Space.s2)
+            .padding(.top, draft.field.mode == .new ? Tokens.Space.s2 : 0)
             .padding(.bottom, Tokens.Space.s2)
         }
         .animation(Motion.fast(reduceMotion), value: draft.field.query)
@@ -441,10 +426,10 @@ struct ComposerView: View {
                 .accessibilityLabel("Send again in \(WaitWords.spoken(left, long: left >= WaitWords.long))")
             }
         } else {
-            Button(isCommand ? "Run" : "Send") { send() }
+            Button(isCommand ? "Run" : draft.field.isEdit ? "Save" : "Send") { send() }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!canSend)
-                .accessibilityLabel(isCommand ? "Run command" : "Send message")
+                .accessibilityLabel(isCommand ? "Run command" : draft.field.isEdit ? "Save changes" : "Send message")
                 .shortcut(.send)
         }
     }
@@ -592,12 +577,56 @@ struct ComposerView: View {
         .disabled(!canWrite)
     }
 
-    /// "Editing your message", or who the reply answers; a kept reply to a message not loaded
-    /// yet says only that it is a reply.
-    private var targetLine: Text {
-        if draft.field.isEdit { return Text("Editing your message") }
-        guard let id = draft.field.replyTo else { return Text("Replying to a message") }
-        return replyLine(id)
+    /// The field's box: its top corners square while the tab sits on its top edge.
+    private var fieldShape: UnevenRoundedRectangle {
+        let top = draft.field.mode == .new ? Tokens.Radius.lg : 0
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: Tokens.Radius.lg, bottomTrailingRadius: Tokens.Radius.lg, topTrailingRadius: top)
+    }
+
+    /// The reply or the edit as a tab on the field's top edge, as apron-web's (#366, #368): one
+    /// line, its border running on into the field's and lit with it. A reply shows its icon,
+    /// "Replying to" (left to the icon where it is narrow), the sender's face and name and their
+    /// text cut short; an edit, a pencil and "Editing message". × cancels either, the draft kept.
+    private func tabView(_ tab: ComposerTab) -> some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: Tokens.Radius.lg, topTrailingRadius: Tokens.Radius.lg)
+        return HStack(spacing: Tokens.Space.s2) {
+            HStack(spacing: Tokens.Space.s1 + 2) {
+                Image(systemName: tab == .editing ? "pencil" : "arrowshape.turn.up.left")
+                switch tab {
+                case .reply(let userID, let name, let snippet):
+                    if sizeClass == .regular { Text("Replying to") }
+                    Avatar(name: name, userID: userID, size: .xs, image: session.avatarURL(of: userID))
+                    Text(TextDirection.isolated(name)).fontWeight(.semibold).foregroundStyle(Palette.ink).layoutPriority(1)
+                    Text(TextDirection.isolated(snippet))
+                case .replyToUnloaded:
+                    Text("Replying to a message")
+                case .editing:
+                    Text("Editing message")
+                }
+            }
+            .lineLimit(1)
+            .contentShape(Rectangle())
+            .onTapGesture { if let target = draft.field.replyTo ?? draft.field.editing?.messageID { onJump?(target) } }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tab.spoken)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Shows the message")
+            Spacer(minLength: 0)
+            Button(tab == .editing ? "Cancel Edit" : "Cancel Reply", systemImage: "xmark") {
+                if draft.field.isEdit { draft = ComposerDraft() } else { draft.field.mode = .new }
+            }
+            .labelStyle(.iconOnly)
+            .touchTarget()
+            .keyboardShortcut(.cancelAction)
+        }
+        .apText(.ui)
+        .foregroundStyle(Palette.inkMuted)
+        .padding(.leading, Tokens.Space.s3)
+        .background(Palette.hover, in: shape)
+        .overlay(shape.stroke(focused ? Palette.accent : Palette.lineStrong))
+        .opacity(canWrite ? 1 : Tokens.Opacity.disabled)
+        .padding(.horizontal, Tokens.Space.s4)
+        .padding(.top, Tokens.Space.s2)
     }
 
     private var canAttach: Bool { session.canAttach && !draft.field.isEdit && !live }
