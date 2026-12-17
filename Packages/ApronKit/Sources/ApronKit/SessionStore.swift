@@ -96,6 +96,21 @@ public final class SessionStore {
             records.append(record)
             startSession(for: record)
         }
+        sweepOrphans(in: serverStore.directory)
+    }
+
+    /// Deletes what a record no longer saved left behind: a move or a removal the app stopped
+    /// partway through leaves the old id's queue, history and token, which no session loads.
+    private func sweepOrphans(in directory: URL) {
+        let saved = Set(records.map(\.id))
+        let queued = (try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Outbox").path(percentEncoded: false))) ?? []
+        let ids = Set(queued.compactMap { UUID(uuidString: ($0 as NSString).deletingPathExtension) })
+            .union((historyFiles?.sizes().keys).map { $0.map(\.server) } ?? [])
+            .subtracting(saved)
+        for id in ids {
+            try? tokens.setToken(nil, for: id)
+            Task { await forget(id) }
+        }
     }
 
     public func session(for id: UUID) -> ServerSession? { sessions[id] }

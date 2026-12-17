@@ -164,6 +164,11 @@ final class AddressChangeTests: XCTestCase {
         XCTAssertFalse(sent.contains { $0.contains("secret from A") })
         XCTAssertEqual(again.outbox, [])
         XCTAssertEqual(again.store.messages(in: "secret"), [])
+        await eventually("what the old record left is swept at load") {
+            !FileManager.default.fileExists(atPath: OutboxFile(directory: self.directory, id: self.id).url.path(percentEncoded: false))
+                && FileHistoryFiles(directory: self.directory).read(KeptAccount(server: self.id, userID: "ada")) == nil
+                && (try? self.tokens.token(for: self.id)) == nil
+        }
     }
 
     func testANewNameOrOriginKeepsTheRecordItsTokenAndWhatItKept() async throws {
