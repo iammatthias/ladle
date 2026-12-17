@@ -2,6 +2,15 @@
 
 Moved from AGENTS.md. Why screens are rendered with `LadleShots` on Mac Catalyst, and what a still cannot show.
 
+The simulator also runs here now, for a live check rather than a review of every screen.
+Standard iPhones need the iOS 27.3 runtime, and "Ladle iPhone" is an iPhone 17 on it. The
+installed iOS 27.1 and 27.2 runtimes run only the iPhone Duo. `./build.sh smoke <dir>`, with
+`DEST='platform=iOS Simulator,id=<udid>'`, installs the app fresh and runs `LadleLiveSmoke`
+against the public demo. Run it on "Ladle iPhone" and on an iPhone Duo before a release. On the
+Duo's outer display the system moves the navigation buttons into a status column on the right,
+and the content lays out beside it. Use `simctl io screenshot --display=1` (outer) or `3`
+(inner), since the Duo has two displays.
+
 Limits of the Mac render, each checked on this machine:
 
 - `UIView.drawHierarchy` does not see a sheet's window or a confirmation dialog, so sheets render
