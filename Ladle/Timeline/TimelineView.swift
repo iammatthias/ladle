@@ -103,9 +103,9 @@ struct TimelineView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
-    init(session: ServerSession, roomID: String, reminders: Reminders, hidden: HiddenDescriptions, drafts: Drafts,
+    init(session: ServerSession, roomID: String, reminders: Reminders, hidden: HiddenDescriptions, roomEdits: RoomEditDrafts, drafts: Drafts,
          place: Binding<ApronLink?> = .constant(nil), showingMembers: Bool = false, picking: MessageSelection? = nil,
-         editing: ComposerDraft? = nil, roomEdits: RoomEditDrafts = RoomEditDrafts()) {
+         editing: ComposerDraft? = nil) {
         self.session = session
         self.roomEdits = roomEdits
         self.roomID = roomID

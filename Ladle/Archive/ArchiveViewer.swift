@@ -133,7 +133,7 @@ private struct ArchiveRooms: View {
         .scrollContentBackground(.hidden)
         .navigationTitle(session.serverName)
         .navigationDestination(for: String.self) { roomID in
-            TimelineView(session: session, roomID: roomID, reminders: reminders, hidden: hidden, drafts: drafts, place: $place)
+            TimelineView(session: session, roomID: roomID, reminders: reminders, hidden: hidden, roomEdits: RoomEditDrafts(), drafts: drafts, place: $place)
         }
         .overlay { if session.status != .signedIn { ProgressView() } }
     }

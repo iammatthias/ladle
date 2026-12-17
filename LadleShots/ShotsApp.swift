@@ -284,7 +284,7 @@ enum Renderer {
         case .timelineFirstPage:
             // A room whose first page has not come: placeholder rows and "Loading messages…".
             AnyView(starting.session(for: PreviewFixtures.startingID).map { slow in
-                NavigationStack { TimelineView(session: slow, roomID: "general", reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+                NavigationStack { TimelineView(session: slow, roomID: "general", reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
             })
         case .serverPaneNewer:
             AnyView(newer.session(for: PreviewFixtures.newerID).map { ServerPaneView(session: $0) })
@@ -296,7 +296,7 @@ enum Renderer {
             AnyView(reactionNews.session(for: PreviewFixtures.homeID).map { session in
                 NavigationStack {
                     TimelineView(session: session, roomID: PreviewFixtures.busyRoomID, reminders: reactionNews.reminders,
-                                 hidden: reactionNews.hiddenDescriptions, drafts: Drafts())
+                                 hidden: reactionNews.hiddenDescriptions, roomEdits: reactionNews.roomEdits, drafts: Drafts())
                 }
             })
         default:
@@ -331,10 +331,10 @@ enum Renderer {
             AnyView(ThreadsSheet(session: home, roomID: screen == .threadsSheet ? PreviewFixtures.busyRoomID : PreviewFixtures.releaseThreadID,
                                  open: { _ in }, newThread: {}))
         case .timeline:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .mention:
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "Thanks @"))))
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "Thanks @"))))
             })
         case .members:
             AnyView(NavigationStack { MemberList(session: home, roomID: PreviewFixtures.busyRoomID) })
@@ -343,13 +343,13 @@ enum Renderer {
             AnyView(ReactionPicker(session: home, caption: home.timeline(PreviewFixtures.busyRoomID).last.map(home.reactCaption(for:))) { _ in })
         case .attachments:
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged)))
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged)))
             })
         case .composerGrown, .composerFull, .composerPreview:
             // A draft past one line: the buttons in a row under the field, with Expand (#245); then
             // the full panel in Write and in Preview (#229, #243), as tall as the Mac's pane allows.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: screen == .composerGrown
                                  ? "Kettle's on.\nWho wants tea?"
                                  : "Plan for **Friday**:\n\n- [ ] Ship the *glaze*\n- [ ] Ask Ada about `ladle-icons`\n- [x] Order pans\n\n> Keep it short."))))
@@ -358,12 +358,12 @@ enum Renderer {
         case .voiceNote:
             // A recorded voice note on the draft, its waveform drawn at once (#235, #237, #241).
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(files: [FixtureMedia.voiceNote()])))
             })
         case .stagedRename:
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged.suffix(2) + staged.prefix(2))))
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged.suffix(2) + staged.prefix(2))))
             }
             .environment(\.shotPins, ShotPins(renaming: "receipt-flea-market.pdf")))
         case .descriptionPreview:
@@ -372,25 +372,25 @@ enum Renderer {
         case .editEmbeds:
             // Sam's two photos, a reply, being edited: the first renamed.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts(),
+                TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts(),
                              editing: editedUploads(home))
             }
             .environment(\.shotPins, ShotPins(scrollTo: PreviewFixtures.editedUploadsID.text)))
         case .media:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .links:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .viewer:
             AnyView(MediaViewer(items: home.mediaItems(in: PreviewFixtures.mediaRoomID),
                                 selection: home.mediaItems(in: PreviewFixtures.mediaRoomID).first { $0.name == "dansk-pot.jpg" }?.id ?? ""))
         case .textLimit:
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: String(repeating: "Release notes for 0.2, every change since August. ", count: 82) + "🎉"))))
             })
         case .guestComposer:
             AnyView(NavigationStack {
-                if let demo = store.session(for: PreviewFixtures.demoID) { TimelineView(session: demo, roomID: "lobby", reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+                if let demo = store.session(for: PreviewFixtures.demoID) { TimelineView(session: demo, roomID: "lobby", reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
             })
         case .timelineGap:
             // The changelog opened by a link to its sixth message: the window from it, then the
@@ -398,7 +398,7 @@ enum Renderer {
             // to the middle and waits for a tap, so the render shows it and not the page it loads.
             AnyView(NavigationStack {
                 if let changelog = hole.session(for: PreviewFixtures.holeID) {
-                    TimelineView(session: changelog, roomID: PreviewFixtures.holeRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                    TimelineView(session: changelog, roomID: PreviewFixtures.holeRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                                  drafts: Drafts(), place: .constant(PreviewFixtures.holeLink))
                 }
             }
@@ -407,39 +407,39 @@ enum Renderer {
             // The demo's news, paged back until the server asks the guest to sign in.
             AnyView(NavigationStack {
                 if let demo = store.session(for: PreviewFixtures.demoID) {
-                    TimelineView(session: demo, roomID: PreviewFixtures.guestHistoryRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts())
+                    TimelineView(session: demo, roomID: PreviewFixtures.guestHistoryRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts())
                 }
             }
             .environment(\.shotPins, ShotPins(scrollTo: OlderHistoryPrompt.rowID)))
         case .emoji:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .emojiPicker:
             AnyView(ReactionPicker(session: home, caption: home.timeline(PreviewFixtures.busyRoomID).last.map(home.reactCaption(for:))) { _ in })
         case .emojiShortcode:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.emojiRoomID, ComposerDraft(field: DraftField(text: "Lunch :pa")))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.emojiRoomID, ComposerDraft(field: DraftField(text: "Lunch :pa")))) })
         case .commands:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/inv")))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/inv")))) })
         case .commandForms:
             // `ext:command_list`'s forms: `/emoji ` lists `emoji add` and `emoji remove`.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/emoji ")))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/emoji ")))) })
         case .commandCard:
             // A command named whole, its arguments being typed: the card above the composer.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/invite-device add")))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/invite-device add")))) })
         case .commandReference:
             AnyView(CommandReferenceSheet(session: home, roomID: PreviewFixtures.busyRoomID) { _ in })
         case .liveTextFinished:
             // Scrolled to the finished terminal, above the live ones.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(scrollTo: PreviewFixtures.finishedTerminalMessageID)))
         case .liveText:
             // Scrolled to the live terminal, above the two waiting for their writer.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(scrollTo: PreviewFixtures.liveTerminalMessageID)))
         case .liveTyping:
             // `/live` in the Load test thread: the composer's draft is the newest message, as it is typed.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: liveDrafts) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: liveDrafts) })
         case .liveTextWaiting:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .terminalViewer:
             AnyView(Group {
                 if let embed = home.store.message(LogID(PreviewFixtures.liveTerminalMessageID)!)?.embedList.first {
@@ -447,28 +447,28 @@ enum Renderer {
                 }
             })
         case .readReceipts:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.groupRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.groupRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .profileReceipts:
             AnyView(PreferencesView(store: store, request: PreferencesRequest(section: .profile, server: PreviewFixtures.homeID)))
         case .linkCards:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .composerLinkPreviews:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.linkCardRoomID, ComposerDraft(field: DraftField(text: PreviewFixtures.linkPreviewDraft)))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.linkCardRoomID, ComposerDraft(field: DraftField(text: PreviewFixtures.linkPreviewDraft)))) })
         case .sentLinkPreview:
             // Eun-ji's message with the GitHub card her composer built, as others see it.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(scrollTo: PreviewFixtures.sentLinkPreviewID)))
         case .roomMention:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.linkCardRoomID, ComposerDraft(field: DraftField(text: "Moving this to #s")))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkCardRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.linkCardRoomID, ComposerDraft(field: DraftField(text: "Moving this to #s")))) })
         case .selectText:
             AnyView(SelectTextSheet(text: home.timeline(PreviewFixtures.busyRoomID).first { $0.plainText.hasPrefix("Notes from the sync") }
                 .map { MessageText.plain($0.body) } ?? "") {})
         case .reminder:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .reminderCustom:
             AnyView(ReminderDateSheet(date: .constant(Date(timeIntervalSince1970: 1_793_440_800)), set: {}, cancel: {}))
         case .markdown:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.markdownRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.markdownRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .documentMarkdown:
             AnyView(DocumentViewer(name: "RELEASE.md", file: shotFile("RELEASE.md", """
             # Release 0.2
@@ -488,10 +488,10 @@ enum Renderer {
             2026-12-17T09:11:40Z WARN typing updates limited to 10 per minute for guest_7
             """), kind: .text))
         case .mediaGate:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .mediaGateLoaded:
             // Load, tapped on both images and the video.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .onAppear {
                     for url in [PreviewFixtures.externalImageURL, PreviewFixtures.unreachableImageURL, "https://video.example/glyph.mp4"] {
                         home.mediaSettings.loadOnce(URL(string: url)!)
@@ -506,7 +506,7 @@ enum Renderer {
         case .mentionChip:
             // Eun-ji's "@Sam", revealed and highlighted as a link to it opens it.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts(),
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts(),
                              place: .constant(ApronLink(room: PreviewFixtures.busyRoomID, message: LogID("1793092500000"))))
             })
         case .serverPane:
@@ -516,21 +516,21 @@ enum Renderer {
         case .draftKept:
             // The busy room's kept draft as a relaunch brings it back: a reply to Eun-ji, text and a photo.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(
                                  field: DraftField(mode: .reply(LogID("1793092500000")!), text: "On it. Here's the 20 pt one at 3x"),
                                  files: Array(staged.prefix(1)))))
             })
         case .threadRenamed:
             // The Release thread's rename, and in #general (the busy room) Dev's join.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.releaseThreadID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.releaseThreadID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .editRoom:
             AnyView(RoomFormSheet(kind: .room, mode: .edit, title: home.editableTitle(of: PreviewFixtures.emojiRoomID),
                                   description: home.roomDescription(PreviewFixtures.emojiRoomID) ?? "") { _, _ in })
         case .descriptionPutAway:
             // The kitchen's pinned description put away with its ×: its first line under the title.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts())
+                TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts())
             }
             .onAppear {
                 store.hiddenDescriptions.hide(DraftKey(server: home.record.id, roomID: PreviewFixtures.emojiRoomID),
@@ -592,10 +592,10 @@ enum Renderer {
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.directRoomID))
         case .directMessage:
             // The conversation with Ada from its start: her face and line in the header, the intro card.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.directRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.directRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .addedBanner:
             // Ada added Sam to Launch plan: its banner under the header.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.addedRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.addedRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .onAppear { store.addedRooms.add(DraftKey(server: home.record.id, roomID: PreviewFixtures.addedRoomID)) })
         case .newPrivate:
             // The + beside Private: Ada is already talked to; 4 of 5 private rooms.
@@ -615,23 +615,23 @@ enum Renderer {
             AnyView(NewPrivateSheet(session: home) { _, _ in })
         case .typing:
             // Ada and Bram typing: the header's subtitle on a phone.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.typingRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.typingRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .rolePicker:
             // `@&` lists the roles others here hold, with how many each mentions.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "Release is out, @&"))))
             })
         case .limited:
             // Sending paused by a posting limit (the ring and Send counting down), and uploads
             // paused for two hours (the clock, which can be put away).
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "Right after this"))))
             })
         case .muted:
             // A muted room: the bell-off left of ⋯ in its header, and its thread card.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.mutedRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.mutedRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .paused:
             // The profile bar while paused, over the muted room and its thread's bells.
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.busyRoomID))
@@ -643,7 +643,7 @@ enum Renderer {
             AnyView(PreferencesView(store: store, request: PreferencesRequest(section: .media)))
         case .mediaGateBlocked:
             // The remote room with evildomain.example.com blocked after Load in the shot before: its image gives way to its address.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .history:
             AnyView(PreferencesView(store: store, request: PreferencesRequest(section: .history)))
         case .search:
@@ -668,7 +668,7 @@ enum Renderer {
             AnyView(KeyboardShortcutsSheet())
         case .timelineKeyed:
             // The keyboard on the busy room's newest message (#219): its soft fill and ink bar.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(scrollTo: newestStop(home, PreviewFixtures.busyRoomID), keyed: newestStop(home, PreviewFixtures.busyRoomID))))
         case .ipadKeyed:
             AnyView(SplitLayout(store: store, serverID: .constant(PreviewFixtures.homeID.uuidString),
@@ -677,7 +677,7 @@ enum Renderer {
         case .select:
             // The busy room's last three messages picked, the bar in the composer's place.
             AnyView(NavigationStack {
-                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions,
+                TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits,
                              drafts: Drafts(), picking: lastThree(home))
             })
         case .selectLog:
@@ -694,32 +694,32 @@ enum Renderer {
             AnyView(NavigationStack { RoomListView(session: home, selected: nil, open: { _ in }, startingSearch: "des") })
         case .roleChip:
             // Ada's `@&announce` as a role chip, and the same words in code left as written.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.linkRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .signInQRNotice:
             // `/invite-device add phone`'s notice in ops, with Show QR Code under its link.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: "ops", reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: "ops", reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .signInQRWarning:
             AnyView(SignInQRSheet(link: URL(string: PreviewFixtures.inviteDeviceLink)!) {})
         case .signInQRCode:
             AnyView(SignInQRSheet(link: URL(string: PreviewFixtures.inviteDeviceLink)!, revealed: true) {})
         case .emojiStandard:
             // `:smi`: the kitchen's custom :smilingpan: first, then the standard emoji, the first row highlighted.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.emojiRoomID, ComposerDraft(field: DraftField(text: "Lunch :smi")))) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: kept(home, PreviewFixtures.emojiRoomID, ComposerDraft(field: DraftField(text: "Lunch :smi")))) })
         case .commandFailed:
             // `/kick @dev` in ops, which the server refused: its reason as a notice, and the draft given back.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: "ops", reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: commandDrafts) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: "ops", reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: commandDrafts) })
         case .outbox:
             // Two of yours in the busy room: one the server refused (Not sent, Retry and Delete), and
             // one with a photo still sending, the photo its own tile, dimmed with "Sending…".
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(scrollTo: "bottom")))
         case .floatingDay:
             // Scrolled back to Eun-ji's mention: the day of the rows at the top floats there.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(floatingDay: true, scrollTo: "1793092500000")))
         case .mentionPulse:
             // Eun-ji's mention of Sam as it arrives, its ring a third of the way out.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(pulse: 0.35, scrollTo: "1793092500000")))
         case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectPasskeyOffer, .connectExternal, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .roomsUnseenReactions, .unseenReactionJump:
             // Drawn by `view` from the sign-in store.
@@ -729,13 +729,13 @@ enum Renderer {
             // Bram's mention on its own.
             AnyView(NavigationStack {
                 if let standup = mentionRun.session(for: PreviewFixtures.mentionRunID) {
-                    TimelineView(session: standup, roomID: PreviewFixtures.mentionRunRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts())
+                    TimelineView(session: standup, roomID: PreviewFixtures.mentionRunRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts())
                 }
             })
         case .welcome:
             // The demo's welcome before `auth`, in its first room, help.
             AnyView(NavigationStack {
-                if let demo = store.session(for: PreviewFixtures.demoID) { TimelineView(session: demo, roomID: "help", reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+                if let demo = store.session(for: PreviewFixtures.demoID) { TimelineView(session: demo, roomID: "help", reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
             })
         case .ipad:
             AnyView(SplitLayout(store: store, serverID: .constant(PreviewFixtures.homeID.uuidString),
@@ -758,7 +758,7 @@ enum Renderer {
                                 roomID: .constant(PreviewFixtures.typingRoomID), place: .constant(nil), connecting: .constant(nil)))
         case .reconnectPill, .checkingPill, .catchingUpLine, .olderPill:
             // The busy room through a reconnect's way back, as `PaneLoading` would show it.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.heldPaneLoading, screen.heldLoading))
         case .ipadCatchingUp:
             AnyView(SplitLayout(store: store, serverID: .constant(PreviewFixtures.homeID.uuidString),
@@ -779,13 +779,13 @@ enum Renderer {
             AnyView(BrowseRoomsView(session: home, open: { _ in }))
         case .roomPeek:
             // The garden, open from Browse Rooms to read before joining, with Join in its header.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.gardenRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.gardenRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .roomsReading:
             // Back from the garden, read before joining: open under Other Rooms, Rooms and Private folded so it shows.
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.gardenRoomID))
         case .threadPeek:
             // Seed swap, a thread of the garden, read without joining either, with Join in its header.
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.seedSwapThreadID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.seedSwapThreadID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) })
         case .roomsReadingThread:
             // Back from Seed swap: the garden open under Other Rooms, all its threads under it, Seed swap highlighted.
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.seedSwapThreadID))
@@ -798,7 +798,7 @@ enum Renderer {
             AnyView(offline.session(for: PreviewFixtures.homeID).map { session in
                 NavigationStack {
                     TimelineView(session: session, roomID: screen == .offline ? PreviewFixtures.busyRoomID : PreviewFixtures.gardenRoomID,
-                                 reminders: offline.reminders, hidden: offline.hiddenDescriptions, drafts: Drafts())
+                                 reminders: offline.reminders, hidden: offline.hiddenDescriptions, roomEdits: offline.roomEdits, drafts: Drafts())
                 }
                 .environment(\.shotPins, ShotPins(scrollTo: "bottom"))
                 .environment(\.heldPaneLoading, screen.heldLoading)
@@ -809,7 +809,7 @@ enum Renderer {
                 NavigationStack { RoomListView(session: session, selected: nil, open: { _ in }) }
             })
         case .backOnline:
-            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, roomEdits: store.roomEdits, drafts: Drafts()) }
                 .environment(\.heldPaneLoading, screen.heldLoading))
         case .roomsReconnecting:
             // Your own dot as the dashed ring while the connection comes back.
@@ -1186,7 +1186,7 @@ struct ArchiveTimelineShot: View {
         NavigationStack {
             if let session {
                 TimelineView(session: session, roomID: roomID, reminders: Reminders(store: InMemoryReminderStore()),
-                             hidden: HiddenDescriptions(), drafts: Drafts())
+                             hidden: HiddenDescriptions(), roomEdits: RoomEditDrafts(), drafts: Drafts())
             }
         }
         .environment(\.fetchesLinkPreviews, false)
