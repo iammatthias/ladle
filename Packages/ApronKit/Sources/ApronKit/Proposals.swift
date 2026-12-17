@@ -42,10 +42,13 @@ public final class Proposals {
     private let fileURL: URL?
 
     /// `directory` nil keeps them in memory only.
-    public init(directory: URL? = nil) {
+    public init(directory: URL? = nil, now: Date = .now) {
         fileURL = directory?.appending(path: "proposals.json")
         guard let fileURL, let data = try? Data(contentsOf: fileURL), let json = try? JSONValue(parsing: data) else { return }
-        entries = (json.arrayValue ?? []).compactMap(Self.read)
+        let read = (json.arrayValue ?? []).compactMap(Self.read)
+        entries = read.filter { $0.expires > now }
+        // An expired one holds an email address nothing will use again: it leaves the disk too.
+        if entries.count != read.count { save() }
     }
 
     public func remember(_ proposal: Proposal, now: Date) {
