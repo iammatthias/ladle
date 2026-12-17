@@ -236,7 +236,8 @@ final class OfflineQueueTests: ScriptedSessionCase {
         try await session.toggleReaction("🎉", on: LogID("200")!)
 
         let next = try await comeBack(meanwhile: [message("201", from: "ada", "", deleted: true).merging(logID: "203")])
-        XCTAssertEqual(session.store.message(LogID("201")!)?.isTombstone, true)
+        // Signed in can come before the frame that followed the auth result is applied.
+        await eventually("the tombstone") { session.store.message(LogID("201")!)?.isTombstone == true }
         let join = await frames(after: 2, on: next, expecting: 1)[0]
         XCTAssertEqual(join["method"], "room_join", "the edit of a deleted message never goes")
         await next.deliver(["id": join["id"]!, "error": ["code": -32001, "message": "That room is invite only"]])
