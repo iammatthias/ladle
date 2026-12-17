@@ -81,7 +81,7 @@ final class ConnectFormTests: XCTestCase {
 
     func testTheMethodsAreThoseTheServerOffers() throws {
         XCTAssertEqual(ConnectForm.methods(offered: nil), [.token, .email, .guest])
-        let server = try XCTUnwrap(ServerInfo(params: ["apron": 9, "auth": ["token", "guest"]]))
+        let server = try XCTUnwrap(ServerInfo(params: ["apron": 11, "auth": ["token", "guest"]]))
         XCTAssertEqual(ConnectForm.methods(offered: server), [.token, .guest])
         var form = ConnectForm(record: saved, mayWrite: true, prefill: nil)
         form.offer(ConnectForm.methods(offered: server))

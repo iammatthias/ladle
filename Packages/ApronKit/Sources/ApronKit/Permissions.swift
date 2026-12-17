@@ -1,6 +1,6 @@
 /// What a user may do, from `you.ext.permissions` (EXTENSIONS.md, `ext:permissions`). A key that
 /// is absent or not a boolean takes its default, and so does every key when `permissions` is not
-/// an object, such as an older server's list of names.
+/// an object.
 public struct Permissions: Hashable, Sendable {
     /// May send the requests of the `write` row of `ext:limits`.
     public var write = true

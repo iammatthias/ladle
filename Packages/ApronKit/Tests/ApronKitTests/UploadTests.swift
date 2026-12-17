@@ -42,7 +42,7 @@ final class EmbedTests: XCTestCase {
 
 final class MediaGateTests: XCTestCase {
     private func server(_ ext: JSONValue? = nil, capabilities: [JSONValue] = ["embed:upload"]) -> ServerInfo? {
-        var params: [String: JSONValue] = ["apron": 9, "auth": ["guest"], "capabilities": .array(capabilities)]
+        var params: [String: JSONValue] = ["apron": 11, "auth": ["guest"], "capabilities": .array(capabilities)]
         if let ext { params["ext"] = ext }
         return ServerInfo(params: .object(params))
     }
@@ -570,7 +570,7 @@ final class UploadSessionTests: XCTestCase {
         session = ServerSession(record: ServerRecord(url: URL(string: "wss://chat.example/ws")!), tokens: InMemoryTokenStore(), environment: environment)
         session.start()
         await socket.deliver(["method": "server", "params": [
-            "apron": 9, "auth": ["guest"], "capabilities": ["rooms", "command", "embed:upload"],
+            "apron": 11, "auth": ["guest"], "capabilities": ["rooms", "command", "embed:upload"],
         ]])
         await eventually("signed out") { session.status == .signedOut }
         let signIn = Task { try await session.signIn(.guest(name: nil)) }

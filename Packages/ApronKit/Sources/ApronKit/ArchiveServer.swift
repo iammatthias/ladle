@@ -100,7 +100,7 @@ public actor ArchiveServer: FrameTransport {
             capabilities.append("ext:media")
             ext["media"] = ["origins": .array(archive.media.map(JSONValue.string))]
         }
-        deliver(["method": "server", "params": ["apron": 9, "agent": "apron-archive", "auth": ["guest"],
+        deliver(["method": "server", "params": ["apron": 11, "agent": "apron-archive", "auth": ["guest"],
                                                  "capabilities": .array(capabilities.map(JSONValue.string)), "ext": .object(ext)]])
     }
 

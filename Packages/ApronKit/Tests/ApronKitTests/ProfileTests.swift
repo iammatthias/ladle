@@ -24,7 +24,7 @@ final class ProfileTests: XCTestCase {
         session = ServerSession(record: ServerRecord(url: URL(string: "wss://chat.example/ws")!), tokens: InMemoryTokenStore(), environment: environment)
         session.onRecordChange = { [weak self] in self?.accounts.append($0.account) }
         session.start()
-        var greeting: [String: JSONValue] = ["apron": 9, "auth": ["token"], "capabilities": .array(capabilities.map(JSONValue.string))]
+        var greeting: [String: JSONValue] = ["apron": 11, "auth": ["token"], "capabilities": .array(capabilities.map(JSONValue.string))]
         if let statuses { greeting["status"] = .array(statuses.map(JSONValue.string)) }
         await socket.deliver(["method": "server", "params": .object(greeting)])
         await eventually("signed out") { session.status == .signedOut }

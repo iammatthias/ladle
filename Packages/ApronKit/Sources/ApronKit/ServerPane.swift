@@ -20,7 +20,7 @@ public struct ServerPane: Hashable, Sendable {
     public let signedInAs: String?
     /// The WebSocket address, to copy.
     public let address: String
-    /// "Apron 10", from the `server` frame.
+    /// "Apron 11", from the `server` frame.
     public let protocolVersion: String?
     /// `ServerInfo.versionWarning`: the server speaks a version Ladle does not read.
     public let versionWarning: String?

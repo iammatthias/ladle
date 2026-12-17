@@ -379,8 +379,8 @@ struct EmbedCard: View {
             if let title = embed.title {
                 Text(title).apText(.ui, .semibold).foregroundStyle(Palette.ink)
             }
-            if let detail = embed.text ?? embed.url?.absoluteString {
-                Text(detail).apText(.ui).foregroundStyle(embed.url == nil ? Palette.ink : Palette.denim).lineLimit(3)
+            if let url = embed.url {
+                Text(url.absoluteString).apText(.ui).foregroundStyle(Palette.denim).lineLimit(3)
             }
         }
         .frame(maxWidth: Tokens.Size.embedMaxW, alignment: .leading)

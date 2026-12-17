@@ -201,14 +201,14 @@ final class SignInLinksTests: XCTestCase {
     }
 
     func testTheConnectSheetOffersPasskeyAndExternalInTheServersOrder() throws {
-        let server = try XCTUnwrap(ServerInfo(params: ["apron": 9, "auth": ["webauthn", "email", "external", "token", "guest"]]))
+        let server = try XCTUnwrap(ServerInfo(params: ["apron": 11, "auth": ["webauthn", "email", "external", "token", "guest"]]))
         XCTAssertEqual(ConnectForm.methods(offered: server), [.passkey, .email, .external, .token, .guest])
         var form = ConnectForm(record: ServerRecord(url: home.url, account: .init(userID: "ada", scheme: "webauthn")), mayWrite: true, prefill: nil)
         XCTAssertEqual(form.method, .passkey, "a saved passkey account signs in again by passkey")
         XCTAssertEqual(form.submitLabel(pendingEmail: nil, offered: server), "Sign In")
         form.passkeyMode = .register
         XCTAssertEqual(form.submitLabel(pendingEmail: nil, offered: server), "Create Account")
-        let signInOnly = try XCTUnwrap(ServerInfo(params: ["apron": 9, "auth": ["webauthn", "token"], "signup": ["token"]]))
+        let signInOnly = try XCTUnwrap(ServerInfo(params: ["apron": 11, "auth": ["webauthn", "token"], "signup": ["token"]]))
         XCTAssertEqual(form.passkeyAction(offered: signInOnly), .login, "passkeys here only sign in")
         form.method = .external
         XCTAssertEqual(form.submitLabel(pendingEmail: nil), "Continue")

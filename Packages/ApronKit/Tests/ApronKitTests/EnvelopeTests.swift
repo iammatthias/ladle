@@ -32,12 +32,12 @@ final class EnvelopeTests: XCTestCase {
 
     func testServerFrameDecodesTyped() throws {
         let params: JSONValue = [
-            "apron": 9, "agent": "impl/1.0", "capabilities": ["history", "edit"], "auth": ["webauthn", "token"],
+            "apron": 11, "agent": "impl/1.0", "capabilities": ["history", "edit"], "auth": ["webauthn", "token"],
             "signup": ["guest"], "welcome": "Hi", "ping": 25, "status": ["dnd"], "push": ["kinds": ["relay"]],
             "ext": ["irc": ["network": "libera"]], "future": true,
         ]
         let server = try XCTUnwrap(ServerInfo(params: params))
-        XCTAssertEqual(server.apron, 9)
+        XCTAssertEqual(server.apron, 11)
         XCTAssertEqual(server.auth, ["webauthn", "token"])
         XCTAssertEqual(server.capabilities, ["history", "edit"])
         XCTAssertTrue(server.has("edit"))
@@ -49,12 +49,12 @@ final class EnvelopeTests: XCTestCase {
         XCTAssertEqual(server.push, ["kinds": ["relay"]])
         XCTAssertEqual(server.ext, ["irc": ["network": "libera"]])
 
-        let minimal = try XCTUnwrap(ServerInfo(params: ["apron": 9, "auth": ["guest"]]))
+        let minimal = try XCTUnwrap(ServerInfo(params: ["apron": 11, "auth": ["guest"]]))
         XCTAssertEqual(minimal.capabilities, [])
         XCTAssertNil(minimal.ping)
         XCTAssertNil(minimal.signup)
         XCTAssertNil(ServerInfo(params: ["auth": ["guest"]]))
-        XCTAssertNil(ServerInfo(params: ["apron": 9]))
+        XCTAssertNil(ServerInfo(params: ["apron": 11]))
     }
 
     func testLogIDsCompareNumerically() {

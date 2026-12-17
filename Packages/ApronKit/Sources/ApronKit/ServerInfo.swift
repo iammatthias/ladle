@@ -1,19 +1,16 @@
 /// The `server` frame (§3.1). Each one fully replaces the previous.
 public struct ServerInfo: Hashable, Sendable {
-    /// The protocol version Ladle speaks.
-    public static let version = 10
-    /// The versions Ladle reads in full: v10, and v9, whose `stream` embeds v10 dropped (a
-    /// finished one still shows its text).
-    public static let supportedVersions: ClosedRange<Int> = 9...version
+    /// The protocol version Ladle speaks, and the only one it reads.
+    public static let version = 11
 
-    /// What the user is told when the server speaks a version Ladle does not read (§3.1: the
-    /// client should warn that some features may not work, and carry on); nil for 9 and 10.
+    /// What the user is told when the server speaks another version (§3.1: the client warns
+    /// that some features may not work, and carries on); nil for Apron 11.
     public var versionWarning: String? {
         if apron > Self.version {
             return "This server speaks Apron \(apron), newer than this version of Ladle knows (Apron \(Self.version)). Some features may not work until Ladle is updated."
         }
-        if apron < Self.supportedVersions.lowerBound {
-            return "This server speaks Apron \(apron), older than Ladle reads (Apron \(Self.supportedVersions.lowerBound) and \(Self.version)). Some features may not work."
+        if apron < Self.version {
+            return "This server speaks Apron \(apron), older than Ladle reads (Apron \(Self.version)). Some features may not work."
         }
         return nil
     }

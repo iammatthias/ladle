@@ -273,7 +273,7 @@ final class KeptRestoreTests: XCTestCase {
 
 @MainActor
 final class KeptHistorySessionTests: XCTestCase {
-    static let greeting: JSONValue = ["method": "server", "params": ["apron": 9, "auth": ["token", "guest"], "capabilities": ["history", "rooms"]]]
+    static let greeting: JSONValue = ["method": "server", "params": ["apron": 11, "auth": ["token", "guest"], "capabilities": ["history", "rooms"]]]
     let record = ServerRecord(id: UUID(uuidString: "00000000-0000-0000-0000-000000000009")!, url: URL(string: "wss://chat.example/ws")!)
     let tokens = InMemoryTokenStore()
     let files = InMemoryHistoryFiles()

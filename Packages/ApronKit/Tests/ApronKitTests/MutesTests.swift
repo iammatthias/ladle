@@ -45,7 +45,7 @@ class ScriptedSessionCase: XCTestCase {
     func queueTransport(capabilities: [String]) -> FakeTransport {
         let transport = FakeTransport()
         transports.queued.withLock { $0.append(transport) }
-        let params: JSONValue = ["apron": 9, "auth": ["guest"], "capabilities": .array(capabilities.map(JSONValue.string))]
+        let params: JSONValue = ["apron": 11, "auth": ["guest"], "capabilities": .array(capabilities.map(JSONValue.string))]
         Task { await transport.deliver(["method": "server", "params": params]) }
         return transport
     }

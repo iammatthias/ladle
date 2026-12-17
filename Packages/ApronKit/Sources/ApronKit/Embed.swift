@@ -9,8 +9,6 @@ public struct Embed: Hashable, Sendable {
     /// Where a click goes; `http` or `https` only.
     public var url: URL?
     public var og: OpenGraph?
-    /// A v9 finished stream's kept text, or any kind's plain `text`.
-    public var text: String?
     /// A finished `terminal` embed's kept output (v10 §4.8.6), escapes and all.
     public var output: String?
     public var json: JSONValue
@@ -22,7 +20,6 @@ public struct Embed: Hashable, Sendable {
         title = value["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         url = webURL(value["url"])
         og = OpenGraph(value["og"])
-        text = value["text"]?.stringValue
         output = value["output"]?.stringValue
         json = value
     }

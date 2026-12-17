@@ -39,10 +39,4 @@ final class FinishedLiveTextTests: XCTestCase {
         XCTAssertEqual(MessageText.embedsLabel(["embeds": [["kind": "upload", "title": "a.png"]]]), "Attachment")
         XCTAssertNil(MessageText.embedsLabel(["text": "hi"]))
     }
-
-    func testVersionsNineAndTenAreRead() {
-        XCTAssertTrue(ServerInfo.supportedVersions.contains(9))
-        XCTAssertTrue(ServerInfo.supportedVersions.contains(10))
-        XCTAssertEqual(ServerInfo(params: ["apron": 10, "auth": ["guest"], "capabilities": ["embed:append", "embed:terminal"]])?.apron, 10)
-    }
 }

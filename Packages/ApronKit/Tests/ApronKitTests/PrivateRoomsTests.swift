@@ -78,7 +78,7 @@ final class PrivateRoomsTests: XCTestCase {
 
     func testTheLimitIsACountUnderExtSettings() {
         func limit(_ value: JSONValue, capability: Bool = true) -> Int? {
-            ServerInfo(params: ["apron": 9, "auth": ["token"], "capabilities": capability ? ["ext:settings"] : [], "ext": ["settings": ["private_rooms": value]]])?.privateRoomLimit
+            ServerInfo(params: ["apron": 11, "auth": ["token"], "capabilities": capability ? ["ext:settings"] : [], "ext": ["settings": ["private_rooms": value]]])?.privateRoomLimit
         }
         XCTAssertEqual(limit(5), 5)
         XCTAssertEqual(limit(0), 0)
@@ -130,7 +130,7 @@ final class PrivateRoomsTests: XCTestCase {
             makeRequestID: { counter.withLock { $0 += 1; return "c\($0)" } }
         )
         session = ServerSession(record: record, tokens: tokens, environment: environment)
-        Task { await socket.deliver(["method": "server", "params": ["apron": 9, "auth": ["token"], "capabilities": ["history", "rooms"]]]) }
+        Task { await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["token"], "capabilities": ["history", "rooms"]]]) }
         session.start()
         await eventually("auth and room_list") { await socket.sentLog.count >= 2 }
         await socket.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"]]])

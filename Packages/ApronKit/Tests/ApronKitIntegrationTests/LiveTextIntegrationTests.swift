@@ -93,7 +93,7 @@ final class LiveTextIntegrationTests: XCTestCase {
         let server = try await Aprond.start()
         servers.append(server)
         let ada = try await account(server, "ada@example.com")
-        XCTAssertEqual(ada.server?.apron, 10)
+        XCTAssertEqual(ada.server?.apron, 11)
         XCTAssertNil(ada.server?.versionWarning)
         XCTAssertTrue(ada.server?.has("embed:terminal") == true && ada.server?.has("embed:append") == true)
         let target = try await postLive(["kind": "terminal", "title": "make test"], text: "Running the tests:", as: ada)

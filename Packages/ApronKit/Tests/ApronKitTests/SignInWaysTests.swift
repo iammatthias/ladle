@@ -20,7 +20,7 @@ final class StubAuthenticator: PasskeyAuthenticator {
 @MainActor
 final class SignInWaysTests: XCTestCase {
     static let greeting: JSONValue = ["method": "server", "params": [
-        "apron": 9, "auth": ["webauthn", "email", "external", "token", "guest"], "capabilities": ["history", "rooms"],
+        "apron": 11, "auth": ["webauthn", "email", "external", "token", "guest"], "capabilities": ["history", "rooms"],
     ]]
     let record = ServerRecord(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, url: URL(string: "wss://chat.example/ws")!)
     let tokens = InMemoryTokenStore()

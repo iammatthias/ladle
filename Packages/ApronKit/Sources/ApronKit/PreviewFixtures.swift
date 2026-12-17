@@ -112,7 +112,7 @@ public enum PreviewFixtures {
     // MARK: Scripts
 
     private static let greeting: JSONValue = [
-        "apron": 10, "auth": ["token", "guest"], "agent": "aprond/0.10",
+        "apron": 11, "auth": ["token", "guest"], "agent": "aprond/0.11",
         "capabilities": ["history", "edit", "rooms", "reactions", "status", "activity", "command", "embed:upload", "embed:terminal", "embed:append",
                          "ext", "ext:emoji", "ext:limits", "ext:settings", "ext:editors"],
         "status": ["dnd", "invisible"],
@@ -157,7 +157,7 @@ public enum PreviewFixtures {
             .object(Dictionary(uniqueKeysWithValues: types.map { ($0, ["max_bytes": .number(String(bytes))]) }))
         }
         return [
-            "apron": 9, "auth": ["webauthn", "token", "guest"], "signup": ["webauthn", "token"], "agent": "apron-cloudflare-demo/9",
+            "apron": 11, "auth": ["webauthn", "token", "guest"], "signup": ["webauthn", "token"], "agent": "apron-cloudflare-demo/11",
             "title": "Apron Demo", "description": "The public demo of [Apron](https://github.com/shazow/apron), an open chat protocol.",
             "avatar": .string(demoAvatarURL),
             "capabilities": ["history", "edit", "rooms", "reactions", "command", "activity", "embed:upload", "status", "ext",

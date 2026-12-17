@@ -11,7 +11,7 @@ final class AccountsTests: XCTestCase {
     private let awayID = UUID(uuidString: "6C61646C-0000-4000-8000-0000000000A3")!
 
     private static let greeting: JSONValue = [
-        "apron": 10, "auth": ["token", "guest"], "agent": "aprond/0.10", "title": "Home",
+        "apron": 11, "auth": ["token", "guest"], "agent": "aprond/0.11", "title": "Home",
         "capabilities": ["history", "rooms", "status", "activity"],
     ]
 

@@ -63,7 +63,7 @@ final class CustomEmojiTests: XCTestCase {
 
     func testTheCatalogURLMustBeOneClientsFetch() {
         func url(_ value: String, capabilities: [JSONValue] = ["ext:emoji"]) -> String? {
-            ServerInfo(params: ["apron": 9, "auth": [], "capabilities": .array(capabilities),
+            ServerInfo(params: ["apron": 11, "auth": [], "capabilities": .array(capabilities),
                                 "ext": ["emoji": ["catalog_url": .string(value)]]])?.emojiCatalogURL?.absoluteString
         }
         XCTAssertEqual(url("https://chat.example/e/c.json"), "https://chat.example/e/c.json")
@@ -124,7 +124,7 @@ final class CustomEmojiTests: XCTestCase {
         let session = ServerSession(record: record, tokens: InMemoryTokenStore(), positions: InMemoryReadPositionStore(), environment: environment)
         session.start()
         func greet(_ catalog: String) async {
-            await socket.deliver(["method": "server", "params": ["apron": 9, "auth": ["guest"], "capabilities": ["ext:emoji"],
+            await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "capabilities": ["ext:emoji"],
                                                                  "ext": ["emoji": ["catalog_url": .string("https://chat.example/e/\(catalog)")]]]])
             while session.server?.emojiCatalogURL?.lastPathComponent != catalog { await Task.yield() }
         }
@@ -162,7 +162,7 @@ final class CustomEmojiTests: XCTestCase {
         let session = ServerSession(record: ServerRecord(url: URL(string: "wss://chat.example/ws")!), tokens: InMemoryTokenStore(),
                                     environment: environment)
         session.start()
-        await socket.deliver(["method": "server", "params": ["apron": 9, "auth": ["guest"], "capabilities": ["ext:emoji"],
+        await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "capabilities": ["ext:emoji"],
                                                              "ext": ["emoji": ["catalog_url": "https://emoji.example/c.json"]]]])
         while session.server == nil { await Task.yield() }
         await session.loadEmojiCatalog()

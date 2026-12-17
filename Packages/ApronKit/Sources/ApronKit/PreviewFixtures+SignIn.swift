@@ -12,7 +12,7 @@ extension PreviewFixtures {
     public static let ownerURL = URL(string: "wss://owner.example/ws")!
 
     private static let ownerGreeting: JSONValue = [
-        "apron": 9, "auth": ["webauthn", "email", "external", "token", "guest"], "agent": "aprond/0.9",
+        "apron": 11, "auth": ["webauthn", "email", "external", "token", "guest"], "agent": "aprond/0.11",
         "title": "Owner", "capabilities": ["history", "rooms", "status", "ext", "ext:bio"],
         "welcome": "Guests can read along. Create a passkey to post.",
     ]
@@ -50,7 +50,7 @@ extension PreviewFixtures {
     @MainActor
     public static func makeNewerServerStore() async -> SessionStore {
         let tokens = InMemoryTokenStore()
-        let greeting: JSONValue = ["apron": 11, "auth": ["token", "guest"], "agent": "aprond/0.11", "title": "Next", "capabilities": ["history", "rooms"]]
+        let greeting: JSONValue = ["apron": 12, "auth": ["token", "guest"], "agent": "aprond/0.12", "title": "Next", "capabilities": ["history", "rooms"]]
         let script = PreviewServer.Script(greeting: greeting, you: ["user_id": "sam", "name": "Sam"],
                                           roomList: ["joined": [["room_id": "general", "log_id": "1", "title": "general", "latest_log_id": "1", "history_log_id": "1"]]],
                                           histories: [:], readCursors: [:])

@@ -78,7 +78,7 @@ final class Probes: Sendable {
 @MainActor
 final class ServerSessionTests: XCTestCase {
     static let greeting: JSONValue = ["method": "server", "params": [
-        "apron": 9, "auth": ["email", "token", "guest"], "capabilities": ["history", "edit", "rooms", "reactions", "command"],
+        "apron": 11, "auth": ["email", "token", "guest"], "capabilities": ["history", "edit", "rooms", "reactions", "command"],
     ]]
     let record = ServerRecord(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, url: URL(string: "wss://chat.example/ws")!)
     let tokens = InMemoryTokenStore()
@@ -123,7 +123,7 @@ final class ServerSessionTests: XCTestCase {
 
     /// Queues a transport whose greeting lists `capabilities`, with `ext` when given.
     private func queueTransport(capabilities: [String], ext: JSONValue? = nil, more: [String: JSONValue] = [:]) -> FakeTransport {
-        var params: [String: JSONValue] = ["apron": 9, "auth": ["email", "token", "guest"], "capabilities": .array(capabilities.map(JSONValue.string))]
+        var params: [String: JSONValue] = ["apron": 11, "auth": ["email", "token", "guest"], "capabilities": .array(capabilities.map(JSONValue.string))]
         if let ext { params["ext"] = ext }
         params.merge(more) { _, new in new }
         let transport = FakeTransport()
@@ -280,21 +280,6 @@ final class ServerSessionTests: XCTestCase {
         for value: JSONValue? in [nil, [:], ["write": "no", "move_any": 1], ["write", "move_any"]] {
             XCTAssertEqual(Permissions(value), Permissions(), "\(String(describing: value))")
         }
-    }
-
-    func testAGuestOnlyReadsOnAServerFromBeforePermissionsThatSaysGuestsDoNotPost() async throws {
-        let legacy = queueTransport(capabilities: ["rooms", "ext:settings"], ext: ["settings": ["guest_posting": false]])
-        session.start()
-        try await signInAsGuest(on: legacy)
-        XCTAssertFalse(session.mayWrite)
-
-        let account = queueTransport(capabilities: ["rooms", "ext:settings"], ext: ["settings": ["guest_posting": false]])
-        let signIn = Task { try await session.signIn(.token("t9")) }
-        _ = await frames(account, count: 2)
-        await account.deliver(["id": "c3", "result": ["you": ["user_id": "ada", "name": "Ada", "roles": []]]])
-        await account.deliver(["id": "c4", "result": ["joined": []]])
-        _ = try await signIn.value
-        XCTAssertTrue(session.mayWrite, "the old setting held only for guests")
     }
 
     func testTheServersTitleAndAvatarNameItUnlessTheUserDid() async throws {
@@ -863,10 +848,10 @@ final class ServerSessionTests: XCTestCase {
         session.show("general", true)
         try await session.open("general")
         XCTAssertNil(session.histories["general"], "nothing to load without history")
-        await socket.deliver(["method": "server", "params": ["apron": 10, "auth": ["guest"], "capabilities": ["rooms", "history"]]])
+        await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "capabilities": ["rooms", "history"]]])
         let asked = await frame(socket, 2)
         XCTAssertEqual(asked, #"{"id":"c3","method":"history","params":{"limit":3,"room_id":"general"}}"#)
-        await socket.deliver(["method": "server", "params": ["apron": 10, "auth": ["guest"], "capabilities": ["rooms", "history"]]])
+        await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "capabilities": ["rooms", "history"]]])
         await socket.deliver(["id": "c3", "result": ["messages": [message("100", "a")], "first_log_id": "100", "last_log_id": "100",
                                                      "more": false, "latest_log_id": "100", "history_log_id": "100"]])
         await eventually("loaded") { session.timeline("general").count == 1 }
@@ -1916,13 +1901,13 @@ final class ServerSessionTests: XCTestCase {
 
     func testTheReadCursorsSettingCountsOnlyUnderItsCapability() {
         func info(_ capabilities: [String], ext: JSONValue? = nil) -> ServerInfo {
-            var params: [String: JSONValue] = ["apron": 9, "auth": ["token"], "capabilities": .array(capabilities.map(JSONValue.string))]
+            var params: [String: JSONValue] = ["apron": 11, "auth": ["token"], "capabilities": .array(capabilities.map(JSONValue.string))]
             if let ext { params["ext"] = ext }
             return ServerInfo(params: .object(params))!
         }
         XCTAssertTrue(info(["activity"]).keepsReadCursors)
         XCTAssertTrue(info(["activity"], ext: ["settings": ["read_cursors": false]]).keepsReadCursors, "no ext:settings capability")
-        XCTAssertTrue(info(["activity", "ext:settings"], ext: ["settings": ["guest_posting": false]]).keepsReadCursors)
+        XCTAssertTrue(info(["activity", "ext:settings"], ext: ["settings": [:]]).keepsReadCursors)
         XCTAssertFalse(info(["activity", "ext:settings"], ext: ["settings": ["read_cursors": false]]).keepsReadCursors)
     }
 

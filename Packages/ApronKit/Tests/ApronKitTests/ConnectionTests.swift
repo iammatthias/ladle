@@ -71,7 +71,7 @@ actor FakeTransport: FrameTransport {
 }
 
 final class ConnectionTests: XCTestCase {
-    private let greeting: JSONValue = ["method": "server", "params": ["apron": 9, "auth": ["guest", "token"], "capabilities": ["rooms", "history"], "welcome": "Hi"]]
+    private let greeting: JSONValue = ["method": "server", "params": ["apron": 11, "auth": ["guest", "token"], "capabilities": ["rooms", "history"], "welcome": "Hi"]]
 
     private func makeConnection() -> (Connection, FakeTransport) {
         let transport = FakeTransport()
@@ -86,7 +86,7 @@ final class ConnectionTests: XCTestCase {
         let (connection, transport) = makeConnection()
         await transport.deliver(greeting)
         let server = try await connection.connect()
-        XCTAssertEqual(server.apron, 9)
+        XCTAssertEqual(server.apron, 11)
         XCTAssertEqual(server.auth, ["guest", "token"])
         XCTAssertEqual(server.capabilities, ["rooms", "history"])
         XCTAssertEqual(server.welcome, "Hi")
@@ -197,7 +197,7 @@ final class ConnectionTests: XCTestCase {
         _ = try await connection.connect()
         await transport.deliver(["method": "message", "params": ["message_id": "100", "log_id": "100", "room_id": "general", "from": ["user_id": "alice"], "body": ["text": "hi"]]])
         await transport.deliver(raw: "not json at all")
-        await transport.deliver(["method": "server", "params": ["apron": 9, "auth": ["token"], "ping": 30]])
+        await transport.deliver(["method": "server", "params": ["apron": 11, "auth": ["token"], "ping": 30]])
         await transport.deliver(["method": "activity", "params": ["room_id": "general", "typing": 8]])
 
         var received: [WireNotification] = []
@@ -217,7 +217,7 @@ final class ConnectionTests: XCTestCase {
 
     func testPingsAtTheServersInterval() async throws {
         let (connection, transport) = makeConnection()
-        await transport.deliver(["method": "server", "params": ["apron": 9, "auth": ["guest"], "ping": 0.02]])
+        await transport.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "ping": 0.02]])
         _ = try await connection.connect()
         var outgoing = transport.sent.makeAsyncIterator()
         let first = await outgoing.next()
@@ -229,7 +229,7 @@ final class ConnectionTests: XCTestCase {
 
     func testASilentConnectionClosesAfterTwoPingIntervals() async throws {
         let (connection, transport) = makeConnection()
-        await transport.deliver(["method": "server", "params": ["apron": 9, "auth": ["guest"], "ping": 0.05]])
+        await transport.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "ping": 0.05]])
         _ = try await connection.connect()
         var ended = false
         for await _ in connection.notifications {}
@@ -241,7 +241,7 @@ final class ConnectionTests: XCTestCase {
 
     func testPongsKeepAConnectionOpen() async throws {
         let (connection, transport) = makeConnection()
-        await transport.deliver(["method": "server", "params": ["apron": 9, "auth": ["guest"], "ping": 0.05]])
+        await transport.deliver(["method": "server", "params": ["apron": 11, "auth": ["guest"], "ping": 0.05]])
         _ = try await connection.connect()
         let answering = Task {
             for await frame in transport.sent where frame == #"{"method":"ping"}"# {

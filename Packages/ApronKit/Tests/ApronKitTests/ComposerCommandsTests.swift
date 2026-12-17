@@ -74,7 +74,7 @@ final class ComposerCommandsTests: XCTestCase {
         session = ServerSession(record: record, tokens: tokens, environment: ServerSession.Environment(
             makeTransport: { _ in socket }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) }, jitter: { 1 },
             makeRequestID: { counter.withLock { $0 += 1; return "c\($0)" } }))
-        Task { await socket.deliver(["method": "server", "params": ["apron": 9, "auth": ["token"], "capabilities": .array(capabilities.map(JSONValue.string))]]) }
+        Task { await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["token"], "capabilities": .array(capabilities.map(JSONValue.string))]]) }
         session.start()
         await eventually("auth and room_list") { await socket.sentLog.count >= 2 }
         await socket.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"]]])

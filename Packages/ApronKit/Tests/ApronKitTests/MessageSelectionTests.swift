@@ -47,7 +47,7 @@ final class MessageSelectionTests: XCTestCase {
 /// Select mode's moves over the wire, as apron-web's `selection.svelte.test.ts`.
 @MainActor
 final class SelectionSessionTests: XCTestCase {
-    static let greeting: JSONValue = ["method": "server", "params": ["apron": 9, "auth": ["guest"], "capabilities": ["history", "rooms", "edit", "reactions"]]]
+    static let greeting: JSONValue = ["method": "server", "params": ["apron": 11, "auth": ["guest"], "capabilities": ["history", "rooms", "edit", "reactions"]]]
     let transports = Transports()
     var session: ServerSession!
     var socket: FakeTransport!

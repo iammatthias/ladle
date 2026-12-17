@@ -299,13 +299,8 @@ public final class ServerSession {
     public var isGuest: Bool { record.account?.scheme == "guest" }
 
     /// Whether this user may write: post, react, reply, edit, move, delete, join, leave and start
-    /// threads (the `write` row of `ext:limits`). `permissions.write` says so; a server from before
-    /// EXTENSIONS.md said it for every guest with `ext.settings.guest_posting: false` instead.
-    public var mayWrite: Bool {
-        guard permissions.write else { return false }
-        let legacyReadOnlyGuests = server.map { $0.has("ext:settings") && $0.ext?["settings"]?["guest_posting"]?.boolValue == false } ?? false
-        return !(isGuest && legacyReadOnlyGuests)
-    }
+    /// threads (the `write` row of `ext:limits`), as `permissions.write` says.
+    public var mayWrite: Bool { permissions.write }
 
     /// Called when the user types in a composer, which is input to `Attention`.
     public var onInput: (@MainActor () -> Void)?
