@@ -12,7 +12,7 @@ final class DraftFieldTests: XCTestCase {
         let home = try await home()
         let edit = DraftField(mode: .edit(MessageEdit(home.timeline("general")[0])), text: "/inv")
         XCTAssertEqual(["/inv", "/inv x", "//inv", "Thanks @", "hi @ad", "line\n@ad", "Lunch :pa", ":", "Lunch :p a", "Moving this to #s", "a#s", "plain", ""]
-            .map { DraftField(text: $0).query }, [.command("inv"), nil, nil, .mention(""), .mention("ad"), nil, .emoji("pa"), nil, nil, .room("s"), nil, nil, nil])
+            .map { DraftField(text: $0).query }, [.command("inv"), .command("inv x"), nil, .mention(""), .mention("ad"), nil, .emoji("pa"), nil, nil, .room("s"), nil, nil, nil])
         XCTAssertNil(edit.query, "an edit is never a command")
         XCTAssertEqual(DraftField(mode: edit.mode, text: "Thanks @").query, .mention(""), "an edit lists people")
         XCTAssertEqual(DraftField(mode: edit.mode, text: "Lunch :pa").query, .emoji("pa"))
@@ -34,11 +34,13 @@ final class DraftFieldTests: XCTestCase {
         XCTAssertEqual(emoji.map(\.inserted), [":partyparrot:", ":smilingpan:", "🇵🇦", "🎤", "💯", "👽", "🎨", "🧑‍🎨"], "custom ones by name first, then the standard ones")
         guard case .rooms(let rooms) = home.suggestions(for: DraftField(text: "Moving this to #s"), in: "general") else { return XCTFail("rooms") }
         XCTAssertEqual(rooms.map(\.title), ["Icon sketches", "2024 offsite", "Benchmarks", "design", "Docs", "Icons v1", "Load test", "ops"], "a word starting with s first, at most 8")
-        XCTAssertNil(home.suggestions(for: DraftField(text: "/inv"), in: "general"), "no commands before /help answers")
+        guard case .commands(let own) = home.suggestions(for: DraftField(text: "/inv"), in: "general") else { return XCTFail("own commands") }
+        XCTAssertEqual(own.map(\.command.name), ["invite"], "Ladle's own before the server's list arrives")
         await home.loadCommands(in: "general")
         for _ in 0 ..< 100 where home.commands == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(home.commands?.listed, true, "the home server lists them as data (ext:command_list)")
         guard case .commands(let commands) = home.suggestions(for: DraftField(text: "/inv"), in: "general") else { return XCTFail("commands") }
-        XCTAssertEqual(commands.map(\.name), ["invite-bot", "invite-device"], "in the server's order")
+        XCTAssertEqual(commands.map(\.command.name), ["invite-bot", "invite-device", "invite"], "the server's in its order, then Ladle's own")
     }
 
     func testPickingPutsTheChoiceInPlaceOfWhatIsTyped() async throws {
@@ -54,7 +56,7 @@ final class DraftFieldTests: XCTestCase {
         room.insert(room: "design")
         XCTAssertEqual(room.text, "Moving this to #design ")
         var command = DraftField(text: "/inv")
-        command.insert(ServerCommand(name: "invite-device", usage: "/invite-device list|add|remove [<id>]", summary: "A token"))
+        command.insert(ServerCommand(name: "invite-device", hint: "list|add|remove [<id>]", description: "A token"))
         XCTAssertEqual(command.text, "/invite-device ")
     }
 

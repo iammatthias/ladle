@@ -220,9 +220,11 @@ public final class ServerSession {
     public internal(set) var uploadProgress: [String: Double] = [:]
     /// Custom emoji catalogs fetched, by `catalog_url` (`ext:emoji`).
     public internal(set) var emojiCatalogs: [URL: EmojiCatalog] = [:]
-    /// The commands `/help` last listed for this user (`loadCommands(in:)`), kept across
-    /// reconnects until a fresh list replaces it.
-    public private(set) var commands: CommandHelp?
+    /// The server's commands for this user (`loadCommands(in:)`), kept across reconnects until a
+    /// fresh list replaces it and dropped when another account signs in.
+    public internal(set) var commands: ServerCommands?
+    /// The last `ext:command_list` ask failed, so the reference says its list may be missing or out of date.
+    public private(set) var commandListFailed = false
     /// Who `/help` was last asked as: on which connection, by which user, with which roles.
     @ObservationIgnored private var commandsAskedAs: CommandsAsker?
     /// The room whose next `/help` list is the answer to `loadCommands(in:)`, which the timeline never shows.
@@ -817,6 +819,7 @@ public final class ServerSession {
         joinedRoomIDs = []
         notices = []
         commands = nil
+        commandListFailed = false
         commandsAskedAs = nil
         commandsNoticeAwaited = nil
         histories = [:]
@@ -853,8 +856,9 @@ public final class ServerSession {
         case "message":
             guard case .notice(var notice) = MessageFrame(params: params) else { break }
             if let help = CommandHelp(notice: notice) {
-                commands = help
-                commandsAskedAs = commandsAsker
+                // A list the server gave as data (`ext:command_list`) is the better one.
+                if commands?.listed != true { commands = ServerCommands(commands: help.commands, listed: false) }
+                if !listsCommands { commandsAskedAs = commandsAsker }
                 if commandsNoticeAwaited != nil, commandsNoticeAwaited == notice.roomID {
                     commandsNoticeAwaited = nil
                     break
@@ -1445,15 +1449,31 @@ public final class ServerSession {
         return draft.isCommand ? nil : LogID(result["message_id"])
     }
 
-    /// Asks the server which commands this user may run, by sending `/help` in `roomID`: once a
-    /// connection, and again only when `you` or its roles change. No server lists its commands in
-    /// the `server` frame, so `/help`'s `~private` notice is the source (`CommandHelp`). That
-    /// notice comes before the result (§1), and this one is kept out of `notices`: the first
-    /// `/help` list in `roomID` after the request is its answer. A `/help` the user sends shows,
-    /// and refreshes `commands` too.
-    public func loadCommands(in roomID: String) async {
-        guard connection != nil, status == .signedIn, let asker = commandsAsker, commandsAskedAs != asker else { return }
+    /// Asks the server which commands this user may run: once a connection, and again only when
+    /// `you` or its roles change, or when `again`. A server with `ext:command_list` (and `command`)
+    /// lists them as data. Elsewhere `/help` is sent in `roomID` and its `~private` notice read
+    /// (`CommandHelp`): that notice comes before the result (§1), and this one is kept out of
+    /// `notices`, since the first `/help` list in `roomID` after the request is its answer. A
+    /// `/help` the user sends shows, and refreshes a list read from `/help` too.
+    public func loadCommands(in roomID: String, again: Bool = false) async {
+        guard connection != nil, status == .signedIn, let asker = commandsAsker, again || commandsAskedAs != asker else { return }
         commandsAskedAs = asker
+        if listsCommands {
+            do {
+                let result = try await request("ext:command_list", [:])
+                // An answer for another connection or account is not this user's list (`ext:command_list`: one `user_id`).
+                guard commandsAsker == asker else { return }
+                guard let listed = CommandList.commands(in: result) else { throw RPCError(code: RPCError.Code.invalidParams, message: "No commands") }
+                commands = ServerCommands(commands: listed, listed: true)
+                commandListFailed = false
+            } catch {
+                if commandsAsker == asker {
+                    commandsAskedAs = nil
+                    commandListFailed = true
+                }
+            }
+            return
+        }
         commandsNoticeAwaited = roomID
         let params: JSONValue = ["room_id": .string(roomID), "body": ["text": "/help", "format": "plain"]]
         do {
@@ -1462,6 +1482,9 @@ public final class ServerSession {
             if connectionNumber == asker.connection, commandsNoticeAwaited == roomID { commandsNoticeAwaited = nil }
         }
     }
+
+    /// The server lists its commands as data (`ext:command_list`, which needs `command`).
+    public var listsCommands: Bool { server?.has("ext:command_list") == true && server?.has("command") == true }
 
     private struct CommandsAsker: Equatable {
         var connection: Int

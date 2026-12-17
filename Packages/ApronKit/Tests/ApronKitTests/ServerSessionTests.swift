@@ -2295,6 +2295,34 @@ final class ServerSessionTests: XCTestCase {
                                          "body": ["text": .string(text), "format": "markdown"]]]
     }
 
+    /// ext:command_list: asked once, as data; `/help` alone then opens the reference and asks again.
+    func testAServerWithCommandListListsItsCommandsAsData() async throws {
+        let socket = queueTransport(capabilities: ["history", "rooms", "command", "ext:command_list"])
+        session.start()
+        try await signInAsGuest(on: socket)
+        XCTAssertFalse(session.opensReference("/help"), "no list known yet: /help goes to the server")
+        let loading = Task { await session.loadCommands(in: "general") }
+        let asked = await frame(socket, 2)
+        XCTAssertEqual(asked, #"{"id":"c3","method":"ext:command_list","params":{}}"#)
+        await socket.deliver(["id": "c3", "result": ["commands": [["name": "help", "group": "all"], ["name": "kick", "group": "admin"]]]])
+        await loading.value
+        XCTAssertEqual(session.commands?.listed, true)
+        XCTAssertEqual(session.offeredCommands.map(\.name), ["help", "kick", "nick", "join", "leave", "topic", "invite"],
+                       "Ladle's own /kick gives way to the server's")
+        XCTAssertTrue(session.opensReference(" /help "))
+        XCTAssertFalse(session.opensReference("/help kick"))
+        await session.loadCommands(in: "general")
+        let count = await socket.sentLog.count
+        XCTAssertEqual(count, 3, "once a connection")
+
+        let again = Task { await session.loadCommands(in: "general", again: true) }
+        _ = await frame(socket, 3)
+        await socket.deliver(["id": "c4", "error": ["code": -32601, "message": "No"]])
+        await again.value
+        XCTAssertTrue(session.commandListFailed)
+        XCTAssertEqual(session.commands?.commands.map(\.name), ["help", "kick"], "a failed ask keeps the list it had")
+    }
+
     func testCommandsComeFromOneHiddenHelpPerConnectionAndRoles() async throws {
         session.start()
         let socket = await transport(0)

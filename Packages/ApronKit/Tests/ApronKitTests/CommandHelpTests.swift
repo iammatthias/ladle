@@ -45,20 +45,21 @@ final class CommandHelpTests: XCTestCase {
             "kick", "passkeys", "purge", "rename", "role", "server", "status", "toggle",
         ])
         XCTAssertEqual(help.commands[2], ServerCommand(
-            name: "emoji", usage: "/emoji add|remove :name:",
-            summary: "add a custom emoji, or replace its image: send /emoji add :name: with one image attached; /emoji remove :name: removes it"))
-        XCTAssertEqual(help.commands[1].summary, "set your avatar: send this command with one image attached")
+            name: "emoji", hint: "add|remove :name:",
+            description: "add a custom emoji, or replace its image: send /emoji add :name: with one image attached; /emoji remove :name: removes it"))
+        XCTAssertEqual(help.commands[2].usage, "/emoji add|remove :name:")
+        XCTAssertEqual(help.commands[1].description, "set your avatar: send this command with one image attached")
     }
 
     func testRustsAccountListParsesEveryLine() throws {
         let help = try XCTUnwrap(CommandHelp(text: Self.rustAccount))
         XCTAssertEqual(help.commands.map(\.usage), ["/avatar", "/help", "/invite-bot", "/invite-device list|add|remove [<id>]", "/passkeys [remove <n>]"])
-        XCTAssertEqual(help.commands[0].summary, "with one image attached: set your avatar")
+        XCTAssertEqual(help.commands[0].description, "with one image attached: set your avatar")
     }
 
     func testAGuestGetsOnlyHelp() throws {
         let help = try XCTUnwrap(CommandHelp(text: Self.guest))
-        XCTAssertEqual(help.commands, [ServerCommand(name: "help", usage: "/help", summary: "list the commands you can use here")])
+        XCTAssertEqual(help.commands, [ServerCommand(name: "help", description: "list the commands you can use here")])
     }
 
     func testOtherNoticesAreNoList() {
@@ -75,22 +76,5 @@ final class CommandHelpTests: XCTestCase {
         let fromSomeone = Notice(roomID: "general", from: try XCTUnwrap(UserObject(["user_id": "~mallory", "name": "Mallory"])), body: body)
         XCTAssertEqual(CommandHelp(notice: fromServer)?.commands.map(\.name), ["help"])
         XCTAssertNil(CommandHelp(notice: fromSomeone))
-    }
-
-    func testMatchingIsByNamePrefixInTheServersOrder() throws {
-        let help = try XCTUnwrap(CommandHelp(text: Self.cloudflareAdmin))
-        XCTAssertEqual(help.matching("inv").map(\.name), ["invite-bot", "invite-code", "invite-device", "invite-purge", "invite-token"])
-        XCTAssertEqual(help.matching("PU").map(\.name), ["purge"])
-        XCTAssertEqual(help.matching("").count, 17)
-        XCTAssertEqual(help.matching("x"), [])
-    }
-
-    func testTheQueryIsTheWordAfterALeadingSlashUntilASpace() {
-        XCTAssertEqual(CommandHelp.query(in: "/"), "")
-        XCTAssertEqual(CommandHelp.query(in: "/inv"), "inv")
-        XCTAssertNil(CommandHelp.query(in: "/invite-device add phone"))
-        XCTAssertNil(CommandHelp.query(in: "/help\n"))
-        XCTAssertNil(CommandHelp.query(in: "//shrug"))
-        XCTAssertNil(CommandHelp.query(in: "hi /help"))
     }
 }

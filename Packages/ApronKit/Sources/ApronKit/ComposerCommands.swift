@@ -30,12 +30,20 @@ public enum ComposerAction: Hashable, Sendable {
     /// draft's picked mentions the text still shows, by `user_id`, each with the word written
     /// after its `@`: one written as the argument names that user exactly, where the text alone
     /// would not (a name has spaces, and an id in text ends with a letter, a digit or `_`).
-    public init(_ text: String, command: Bool, rooms: Bool, members: Bool = true, mentions: [String: String] = [:], append: Bool = false) {
-        if append, text.wholeMatch(of: Self.liveCommand) != nil { self = .live; return }
+    ///
+    /// Names are case-sensitive, as servers match them (`ext:command_list`): `/NICK` goes to the
+    /// server. A command the server lists (`listed`) whose words all start the text is the
+    /// server's, so `/kick` goes as a `command` once listed, and `/topic Ship it` stays Ladle's
+    /// with only `topic clear` listed.
+    public init(_ text: String, command: Bool, rooms: Bool, members: Bool = true, mentions: [String: String] = [:], append: Bool = false,
+                listed: [ServerCommand] = []) {
+        let serverTakes = CommandOffer.named(in: text, commands: listed) != nil
+        if append, !serverTakes, text.wholeMatch(of: Self.liveCommand) != nil { self = .live; return }
         guard command else { self = .message(text); return }
         if text.hasPrefix("//") { self = .message(String(text.dropFirst())); return }
         guard text.hasPrefix("/"), let match = text.trimmingSuffix().wholeMatch(of: Self.shape) else { self = .message(text); return }
-        let name = match.1.lowercased()
+        if serverTakes { self = .command(text); return }
+        let name = match.1
         let argument = (match.2.map(String.init) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if name == "nick", !argument.isEmpty { self = .nick(argument); return }
         if rooms {
@@ -54,8 +62,8 @@ public enum ComposerAction: Hashable, Sendable {
 
     /// `/name`, then the argument after whitespace, if any (apron-web's `^\/(\S+)(?:\s+([\s\S]*))?$`).
     nonisolated(unsafe) private static let shape = /\/(\S+)(?:\s+([\s\S]*))?/
-    /// apron-web's `^\/live\s*$`, ignoring case.
-    nonisolated(unsafe) private static let liveCommand = /\/live\s*/.ignoresCase()
+    /// apron-web's `^\/live\s*$`.
+    nonisolated(unsafe) private static let liveCommand = /\/live\s*/
     /// A lone user argument, `@user_id` or the bare id, as Appendix A.3 ends an id in text
     /// (apron-web's `USER_ARGUMENT`).
     nonisolated(unsafe) private static let userArgument = /@?([A-Za-z0-9_](?:[A-Za-z0-9_.+@:-]*[A-Za-z0-9_])?)[.+@:-]*/
@@ -94,7 +102,8 @@ extension ServerSession {
         let text = field.sentText
         let shown = field.mentions.filter { text.contains("@" + $0.value) }
         let action = ComposerAction(text, command: server?.has("command") == true, rooms: !withFiles && server?.has("rooms") == true,
-                                    members: !memberChangesUnsupported, mentions: shown, append: canTypeLive)
+                                    members: !memberChangesUnsupported, mentions: shown, append: canTypeLive,
+                                    listed: commands?.listed == true ? commands?.commands ?? [] : [])
         if withFiles, action.isCommand { return .command(text) }
         return action
     }

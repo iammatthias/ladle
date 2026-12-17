@@ -23,6 +23,7 @@ enum Screen: String, CaseIterable {
     case roomsFresh = "rooms-fresh", threadsSheet = "threads-sheet", threadsSheetThread = "threads-sheet-thread"
     case textLimit = "text-limit", guestComposer = "guest-composer", guestHistoryEnd = "guest-history-end", timelineGap = "timeline-gap"
     case emoji, emojiPicker = "emoji-picker", emojiShortcode = "emoji-shortcode", commands
+    case commandForms = "command-forms", commandCard = "command-card", commandReference = "command-reference"
     case linkCards = "link-cards", composerLinkPreviews = "composer-link-previews", sentLinkPreview = "sent-link-preview", roomMention = "room-mention", selectText = "select-text"
     case reminder, reminderCustom = "reminder-custom"
     case markdown, mediaGate = "media-gate", mediaGateLoaded = "media-gate-loaded", mediaGateBlocked = "media-gate-blocked"
@@ -408,6 +409,14 @@ enum Renderer {
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.emojiRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.emojiRoomID, ComposerDraft(field: DraftField(text: "Lunch :pa")))) })
         case .commands:
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/inv")))) })
+        case .commandForms:
+            // `ext:command_list`'s forms: `/emoji ` lists `emoji add` and `emoji remove`.
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/emoji ")))) })
+        case .commandCard:
+            // A command named whole, its arguments being typed: the card above the composer.
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.busyRoomID, ComposerDraft(field: DraftField(text: "/invite-device add")))) })
+        case .commandReference:
+            AnyView(CommandReferenceSheet(session: home, roomID: PreviewFixtures.busyRoomID) { _ in })
         case .liveTextFinished:
             // Scrolled to the finished terminal, above the live ones.
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.liveTextRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }

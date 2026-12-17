@@ -87,7 +87,7 @@ extension DraftSuggestions {
     /// How many rows the list has.
     public var count: Int {
         switch self {
-        case .commands(let rows): rows.count
+        case .commands(let rows): rows.count + 1
         case .mentions(let rows): rows.count
         case .emoji(let rows): rows.count
         case .rooms(let rows): rows.count

@@ -129,35 +129,35 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertFalse(watcher.isYou(old))
     }
 
-    func testHelpListsEachUsersCommandsWithoutShowingItsNotice() async throws {
+    /// aprond lists commands as data (`ext:command_list`), each user's own, with forms of their own.
+    func testCommandListGivesEachUsersCommandsAsData() async throws {
         let server = try await startServer()
         let guest = try await signedInGuest(server)
+        XCTAssertTrue(guest.listsCommands)
         await guest.loadCommands(in: "general")
         try await waitFor("guest commands") { guest.commands != nil }
-        XCTAssertEqual(guest.commands?.commands, [
-            ServerCommand(name: "embed-append", usage: "/embed-append [markdown]",
-                          summary: "get a link to stream text into a message that starts with [markdown], such as an LLM's reply: the message appears when the stream starts"),
-            ServerCommand(name: "embed-terminal", usage: "/embed-terminal [title]",
-                          summary: "get a link to stream a terminal (80×40) into this room, such as a build: the message appears when the stream starts"),
-            ServerCommand(name: "help", usage: "/help", summary: "list the commands you can use here"),
-        ], "v10's live text commands are a guest's too")
+        XCTAssertEqual(guest.commands?.listed, true)
+        XCTAssertEqual(guest.commands?.commands.map(\.usage), ["/embed-append [<markdown>]", "/embed-terminal [<title>]", "/help"],
+                       "the live text commands are a guest's too")
+        let terminal = try XCTUnwrap(guest.commands?.commands.first { $0.name == "embed-terminal" })
+        XCTAssertEqual(terminal.group, .all)
+        XCTAssertEqual(terminal.requires, [.roomID])
+        XCTAssertTrue(terminal.actsInRoom)
 
         let admin = makeSession(server)
         admin.start()
         try await waitFor("connected") { admin.status == .signedOut }
         try await admin.signIn(.token(server.adminToken))
         await admin.loadCommands(in: "general")
-        try await waitFor("admin commands") { admin.commands.map { $0.commands.count > 1 } ?? false }
+        try await waitFor("admin commands") { admin.commands.map { $0.commands.count > 3 } ?? false }
         let names = admin.commands?.commands.map(\.name) ?? []
-        XCTAssertEqual(names, names.sorted(), "alphabetical, as the server lists them")
-        XCTAssertEqual(names.first, "admin")
-        XCTAssertTrue(names.contains("purge") && names.contains("invite-device"), "\(names)")
+        XCTAssertTrue(names.contains("purge") && names.contains("emoji add") && names.contains("server title"), "forms are commands of their own: \(names)")
+        XCTAssertTrue(admin.opensReference("/help"))
 
-        XCTAssertEqual(admin.notices.compactMap(CommandHelp.init(notice:)), [], "the fetched list stays out of the timeline")
         let shown = admin.notices.count
         _ = try await admin.send("/help", in: "general")
         try await waitFor("a typed /help shows") { admin.notices.count == shown + 1 }
-        XCTAssertEqual(admin.notices.last.flatMap(CommandHelp.init(notice:)), admin.commands)
+        XCTAssertEqual(admin.commands?.listed, true, "the notice of a typed /help does not replace the list given as data")
         XCTAssertEqual(guest.notices.compactMap(CommandHelp.init(notice:)), [])
     }
 

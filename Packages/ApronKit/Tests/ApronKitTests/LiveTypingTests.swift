@@ -198,7 +198,13 @@ final class LiveTypingTests: XCTestCase {
 
     func testSlashLiveIsLadlesOwnWithEmbedAppendWithOrWithoutCommand() {
         XCTAssertEqual(ComposerAction("/live", command: true, rooms: true, append: true), .live)
-        XCTAssertEqual(ComposerAction("/LIVE ", command: false, rooms: false, append: true), .live)
+        XCTAssertEqual(ComposerAction("/live ", command: false, rooms: false, append: true), .live)
+    }
+
+    /// Names are case-sensitive (apron-web #298), and a `live` the server lists is the server's.
+    func testSlashLiveIsExactAndGivesWayToAListedLive() {
+        XCTAssertEqual(ComposerAction("/LIVE", command: true, rooms: true, append: true), .command("/LIVE"))
+        XCTAssertEqual(ComposerAction("/live", command: true, rooms: true, append: true, listed: [ServerCommand(name: "live")]), .command("/live"))
     }
 
     func testSlashLiveGoesAsTypedWithoutEmbedAppendOrWithAnArgument() {

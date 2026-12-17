@@ -68,6 +68,8 @@ struct ComposerView: View {
     @State private var usingCamera = false
     @State private var recorder = VoiceRecorder()
     @State private var cursor = SuggestionCursor()
+    /// The command reference `/help` and Browse all commands open.
+    @State private var showsReference = false
     /// The embed whose × is asking before the edit leaves it out.
     @State private var removing: EmbedTile?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,7 +83,7 @@ struct ComposerView: View {
                     let row = SuggestionRows(highlighted: cursor.highlighted(count: list.count), showsKey: sizeClass == .regular,
                                              hover: { cursor.hover($0) }, pick: { pick($0, of: list) })
                     switch list {
-                    case .commands(let found): CommandSuggestions(commands: found, rows: row)
+                    case .commands(let found): CommandSuggestions(rows: found, list: row)
                     case .mentions(let found): MentionPicker(session: session, items: found, rows: row)
                     case .emoji(let found): EmojiSuggestions(emoji: found, rows: row)
                     case .rooms(let found): RoomSuggestions(rooms: found, rows: row)
@@ -90,6 +92,11 @@ struct ComposerView: View {
             }
             .padding(.horizontal, Tokens.Space.s4)
             .padding(.bottom, Tokens.Space.s1)
+            if let named = namedCommand {
+                CommandCard(command: named)
+                    .padding(.horizontal, Tokens.Space.s4)
+                    .padding(.bottom, Tokens.Space.s1)
+            }
             if live { liveLine }
             if draft.field.mode != .new {
                 HStack(spacing: Tokens.Space.s2) {
@@ -193,7 +200,18 @@ struct ComposerView: View {
             if typingCommand { await session.loadCommands(in: roomID) }
         }
         .task(id: typingEmoji) { if typingEmoji { await session.loadEmojiCatalog() } }
-        .onChange(of: draft.field.text, initial: true) { cursor.follow(draft.field.query, text: draft.field.text) }
+        .onChange(of: draft.field.text, initial: true) {
+            // A command's arguments list what they're typed for, so the list's kind is that one's.
+            let query = if case .commands = suggestions { draft.field.query } else { draft.field.argumentQuery }
+            cursor.follow(query, text: draft.field.text)
+        }
+        .sheet(isPresented: $showsReference) {
+            CommandReferenceSheet(session: session, roomID: roomID) { command in
+                showsReference = false
+                draft.field.insert(command)
+                focused = true
+            }
+        }
         .onChange(of: draft.field.text) { old, new in
             // A line break on a list item carries the list on; `-[] ` becomes a checkbox (#243).
             if !isCommand, let edit = ListContinue.typed(from: old, to: new) { apply(edit) }
@@ -706,14 +724,25 @@ struct ComposerView: View {
     /// The list above the field, unless Escape put it away at this text.
     /// The live draft is no command, so it lists none.
     private var suggestions: DraftSuggestions? {
-        guard cursor.shows(draft.field.text), let list = session.suggestions(for: draft.field, in: roomID) else { return nil }
+        guard cursor.shows(draft.field.text),
+              let list = session.suggestions(for: draft.field, in: roomID, files: !draft.files.isEmpty) else { return nil }
         if live, case .commands = list { return nil }
         return list
     }
 
+    /// The command whose arguments are being typed, for its card: once its name is typed and no
+    /// list shows, as apron-web's CommandCard.
+    private var namedCommand: ServerCommand? {
+        guard isCommand, suggestions == nil, cursor.shows(draft.field.text) else { return nil }
+        return CommandOffer.named(in: draft.field.text, commands: session.offeredCommands)
+    }
+
     /// A key pressed while a list shows, as the web's AutocompletePicker: whether the list took it.
+    /// Return sends a command whose name is already typed whole, rather than pick it again.
     private func use(_ key: SuggestionCursor.Key) -> Bool {
         guard let list = suggestions else { return false }
+        if key == .enter, case .commands = list,
+           session.offeredCommands.contains(where: { "/" + $0.name == draft.field.text.trimmingCharacters(in: .whitespaces) }) { return false }
         switch cursor.press(key, count: list.count, text: draft.field.text) {
         case .ignored: return false
         case .moved, .dismissed: return true
@@ -727,7 +756,8 @@ struct ComposerView: View {
     private func pick(_ index: Int, of list: DraftSuggestions) {
         switch list {
         case .commands(let found):
-            draft.field.insert(found[index])
+            guard index < found.count else { return showsReference = true }
+            draft.field.insert(found[index].command)
             focused = true
         case .mentions(let found):
             switch found[index] {
@@ -750,6 +780,13 @@ struct ComposerView: View {
     private func send() {
         if session.composerWait(withFiles: !draft.files.isEmpty) != nil { return onHeld() }
         guard canSend else { return }
+        if session.opensReference(draft.field.text) {
+            // `/help` alone opens the reference in place of the server's notice, and asks for the list anew.
+            draft.field.text = ""
+            showsReference = true
+            Task { await session.loadCommands(in: roomID, again: true) }
+            return
+        }
         onSend(draft)
     }
 }
@@ -873,22 +910,28 @@ struct MentionPicker: View {
     }
 }
 
-/// The command list above the composer, styled as the mention and `:` lists: each command's usage
-/// and what it does, scrolling past five rows.
+/// The command list above the composer, styled as the mention and `:` lists: each command's usage, the words
+/// of its forms, what it does and what it requires, scrolling past five rows, then Browse all commands.
 struct CommandSuggestions: View {
-    let commands: [ServerCommand]
-    let rows: SuggestionRows
+    let rows: [CommandRow]
+    let list: SuggestionRows
     @State private var height: CGFloat = 0
 
     var body: some View {
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(commands.enumerated()), id: \.element.name) { index, command in
-                        Button { rows.pick(index) } label: {
+                    ForEach(Array(rows.enumerated()), id: \.element.command.name) { index, row in
+                        Button { list.pick(index) } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(command.usage).apText(.ui, .semibold, mono: true).foregroundStyle(Palette.ink).lineLimit(1)
-                                Text(command.summary).apText(.sm).foregroundStyle(Palette.inkMuted).lineLimit(2)
+                                HStack(spacing: Tokens.Space.s2) {
+                                    Text(row.command.usage).apText(.ui, .semibold, mono: true).foregroundStyle(Palette.ink)
+                                    if !row.forms.isEmpty {
+                                        Text(row.forms.joined(separator: " · ")).apText(.sm, mono: true).foregroundStyle(Palette.inkMuted)
+                                    }
+                                }
+                                .lineLimit(1)
+                                CommandDetails(command: row.command, lines: 2)
                             }
                             .padding(.horizontal, Tokens.Space.s2)
                             .padding(.vertical, Tokens.Space.s1)
@@ -896,16 +939,27 @@ struct CommandSuggestions: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .suggestionRow(index, of: rows)
+                        .suggestionRow(index, of: list)
                         .id(index)
-                        .accessibilityLabel(command.usage)
-                        .accessibilityHint(command.summary)
+                        .accessibilityLabel(row.command.usage)
+                        .accessibilityHint(CommandDetails.spoken(row.command))
                     }
+                    Button { list.pick(rows.count) } label: {
+                        Label("Browse all commands", systemImage: "list.bullet")
+                            .apText(.ui)
+                            .foregroundStyle(Palette.accent)
+                            .padding(.horizontal, Tokens.Space.s2)
+                            .frame(maxWidth: .infinity, minHeight: Tokens.Size.touchTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .suggestionRow(rows.count, of: list)
+                    .id(rows.count)
                 }
                 .padding(Tokens.Space.s1)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
-            .onChange(of: rows.highlighted) { scroller.scrollTo(rows.highlighted) }
+            .onChange(of: list.highlighted) { scroller.scrollTo(list.highlighted) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: min(height, Tokens.Size.touchTarget * 5.5))
@@ -913,6 +967,46 @@ struct CommandSuggestions: View {
         .background(Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.md))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.md).strokeBorder(Palette.line))
         .shadow(color: .black.opacity(0.35), radius: 12, y: 8)
+    }
+}
+
+/// What a command does, then "In this room" and its Required label, as apron-web's CommandEntry.
+struct CommandDetails: View {
+    let command: ServerCommand
+    var lines: Int? = nil
+
+    var body: some View {
+        if let description = command.description {
+            Text(description).apText(.sm).foregroundStyle(Palette.inkMuted).lineLimit(lines)
+        }
+        let notes = [command.actsInRoom ? "In this room" : nil, command.requiredLabel].compactMap { $0 }
+        if !notes.isEmpty {
+            Text(notes.joined(separator: " · ")).apText(.sm, .medium).foregroundStyle(Palette.inkMuted)
+        }
+    }
+
+    static func spoken(_ command: ServerCommand) -> String {
+        [command.description, command.actsInRoom ? "In this room" : nil, command.requiredLabel].compactMap { $0 }.joined(separator: ". ")
+    }
+}
+
+/// The command whose arguments are being typed, above the composer: it only informs, so the keys stay the
+/// field's and Return sends, as apron-web's CommandCard.
+struct CommandCard: View {
+    let command: ServerCommand
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(command.usage).apText(.ui, .semibold, mono: true).foregroundStyle(Palette.ink).lineLimit(1)
+            CommandDetails(command: command, lines: 3)
+        }
+        .padding(.horizontal, Tokens.Space.s3)
+        .padding(.vertical, Tokens.Space.s2)
+        .frame(maxWidth: 480, alignment: .leading)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.md).strokeBorder(Palette.line))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 

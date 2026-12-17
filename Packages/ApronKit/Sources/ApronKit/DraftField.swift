@@ -18,7 +18,7 @@ public struct DraftField: Hashable, Sendable {
 
     /// What is being typed at the end of the text, for the list above the field.
     public enum Query: Hashable, Sendable {
-        /// The command word after `/` (`CommandHelp.query(in:)`).
+        /// The text after `/` while it can still name a command (`CommandOffer.typed(in:)`).
         case command(String)
         /// The word after `@`, empty when only `@` is typed.
         case mention(String)
@@ -77,7 +77,12 @@ public struct DraftField: Hashable, Sendable {
 
     /// The query being typed, if any. Each kind needs its own first character, so at most one is.
     public var query: Query? {
-        if !isEdit, let command = CommandHelp.query(in: text) { return .command(command) }
+        if !isEdit, let command = CommandOffer.typed(in: text) { return .command(command) }
+        return argumentQuery
+    }
+
+    /// The query at the end of the text besides a command's name, such as a command's `@user`.
+    public var argumentQuery: Query? {
         let word = text.split(separator: " ", omittingEmptySubsequences: false).last ?? ""
         if word.hasPrefix("@"), !word.contains("\n") { return .mention(String(word.dropFirst())) }
         if let shortcode = StandardEmoji.query(in: text) { return .emoji(shortcode) }
@@ -156,7 +161,8 @@ public struct DraftField: Hashable, Sendable {
 
 /// The list above the composer for what is being typed: at most one kind, never empty.
 public enum DraftSuggestions: Hashable, Sendable {
-    case commands([ServerCommand])
+    /// The rows, then Browse all commands.
+    case commands([CommandRow])
     case mentions([MentionSuggestion])
     case emoji([EmojiSuggestion])
     case rooms([RoomSuggestion])
@@ -166,16 +172,18 @@ extension ServerSession {
     /// The most rows the `@` list shows (apron-web's `MENTION_MATCHES_MAX`).
     public static let mentionRows = 8
 
-    /// The list for `field`'s query in `roomID`: the commands `/help` gave that start with the
-    /// word, the `@` list (`mentionSuggestions`), up to eight emoji (the server's custom ones
-    /// first, `StandardEmoji.suggestions`), or the `#` list. Nil when nothing matches.
-    public func suggestions(for field: DraftField, in roomID: String) -> DraftSuggestions? {
-        switch field.query {
-        case nil:
+    /// The list for `field`'s query in `roomID`: the commands as `CommandOffer.rows` offers them
+    /// (`offeredCommands`), the `@` list (`mentionSuggestions`), up to eight emoji (the server's
+    /// custom ones first, `StandardEmoji.suggestions`), or the `#` list. A command whose name is
+    /// typed lists what its arguments are being typed for. Nil when nothing matches.
+    public func suggestions(for field: DraftField, in roomID: String, files: Bool = false) -> DraftSuggestions? {
+        if case .command(let typed) = field.query {
+            let rows = CommandOffer.rows(typed, commands: offeredCommands, replying: field.replyTo != nil, files: files)
+            if !rows.isEmpty { return .commands(rows) }
+        }
+        switch field.argumentQuery {
+        case nil, .command:
             return nil
-        case .command(let word):
-            guard let found = commands?.matching(word), !found.isEmpty else { return nil }
-            return .commands(found)
         case .mention(let word):
             let found = mentionSuggestions(word, in: roomID)
             return found.isEmpty ? nil : .mentions(found)

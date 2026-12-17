@@ -94,6 +94,8 @@ public actor PreviewServer: FrameTransport {
         case "history":
             let roomID = params?["room_id"]?.stringValue ?? ""
             deliver(["id": id, "result": Self.page(of: script.histories[roomID] ?? ["messages": [], "more": false], params: params)])
+        case "ext:command_list":
+            deliver(["id": id, "result": ["commands": Self.commandList]])
         case "command" where params?["body"]?["text"]?.stringValue == "/help":
             deliver(["method": "message", "params": [
                 "room_id": params?["room_id"] ?? "general", "from": ["user_id": "~private", "name": "System message to you"],
@@ -188,6 +190,24 @@ public actor PreviewServer: FrameTransport {
         fields["more"] = .bool(more)
         return .object(fields)
     }
+
+    /// The commands as `ext:command_list` lists them for the home server's admin: forms of their
+    /// own (`emoji add`, `server title`), and fields used and required.
+    static let commandList: JSONValue = [
+        ["name": "help", "group": "all", "description": "List the commands that you can use"],
+        ["name": "embed-terminal", "group": "all", "description": "Get a link to stream a terminal into this room, such as a build",
+         "hint": "[<title>]", "uses": ["room_id", "reply_to"], "requires": ["room_id"]],
+        ["name": "avatar", "group": "member", "description": "Set your avatar from one attached image", "uses": ["body.embeds"], "requires": ["body.embeds"]],
+        ["name": "invite-bot", "group": "member", "description": "Get a token that signs in as your bot; again, it replaces the token"],
+        ["name": "invite-device", "group": "member", "description": "List, get or revoke tokens that sign in as you on another device",
+         "hint": "list|add|remove [<id>]"],
+        ["name": "passkeys", "group": "member", "description": "List your account's passkeys, or remove one of them", "hint": "[remove <n>]"],
+        ["name": "emoji add", "group": "role", "description": "Add a custom emoji, or replace its image, from one attached image", "hint": ":<name>:",
+         "uses": ["body.embeds"], "requires": ["body.embeds"]],
+        ["name": "emoji remove", "group": "role", "description": "Remove a custom emoji", "hint": ":<name>:"],
+        ["name": "server", "group": "admin", "description": "Show this server's title, description, and avatar"],
+        ["name": "server title", "group": "admin", "description": "Set this server's title, or clear it", "hint": "[<text>]"],
+    ]
 
     static let help = """
     - `/avatar`: with one image attached: set your avatar

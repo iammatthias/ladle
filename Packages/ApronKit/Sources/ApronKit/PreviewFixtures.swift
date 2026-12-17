@@ -108,7 +108,7 @@ public enum PreviewFixtures {
     private static let greeting: JSONValue = [
         "apron": 11, "auth": ["token", "guest"], "agent": "aprond/0.11",
         "capabilities": ["history", "edit", "rooms", "reactions", "status", "activity", "command", "embed:upload", "embed:terminal", "embed:append",
-                         "ext", "ext:emoji", "ext:limits", "ext:settings", "ext:editors"],
+                         "ext", "ext:emoji", "ext:limits", "ext:settings", "ext:editors", "ext:command_list"],
         "status": ["dnd", "invisible"],
         "ext": ["emoji": ["catalog_url": "https://home.example/emoji/catalog.json"], "settings": ["private_rooms": 5, "read_receipts": "private"]],
     ]
