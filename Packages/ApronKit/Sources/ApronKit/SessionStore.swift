@@ -140,8 +140,15 @@ public final class SessionStore {
     }
 
     /// Saves an edited record; its session reconnects when the address or origin changed.
-    public func update(_ record: ServerRecord) async {
-        guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
+    public func update(_ edited: ServerRecord) async {
+        guard let index = records.firstIndex(where: { $0.id == edited.id }) else { return }
+        // A sheet edits a copy taken when it opened; who is signed in, and where passkeys last
+        // worked, may have changed since, and the session owns them. A new address forgets them.
+        var record = edited
+        if let live = sessions[edited.id]?.record, live.url == edited.url {
+            record.account = live.account
+            record.passkeyPageSince = live.passkeyPageSince
+        }
         records[index] = record
         save()
         await sessions[record.id]?.update(record)

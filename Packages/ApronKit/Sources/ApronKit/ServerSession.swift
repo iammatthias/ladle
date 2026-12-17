@@ -423,7 +423,7 @@ public final class ServerSession {
         }
         record = newRecord
         if moved {
-            record.passkeyPageSince = nil
+            rememberPasskeyPage(since: nil)
             setAccount(nil)
         }
         guard reconnect else { return }

@@ -53,9 +53,13 @@ final class SignInWaysTests: XCTestCase {
     }
 
     private func makeSession(_ record: ServerRecord, domains: PasskeyDomains = PasskeyDomains("chat.example")) -> ServerSession {
+        ServerSession(record: record, tokens: tokens, proposals: proposals, environment: makeEnvironment(domains: domains))
+    }
+
+    private func makeEnvironment(domains: PasskeyDomains) -> ServerSession.Environment {
         let counter = Mutex(0)
         let made = made
-        let environment = ServerSession.Environment(
+        return ServerSession.Environment(
             makeTransport: { _ in
                 let transport = FakeTransport()
                 made.made.withLock { $0.append(transport) }
@@ -70,7 +74,6 @@ final class SignInWaysTests: XCTestCase {
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
             passkeyDomains: domains
         )
-        return ServerSession(record: record, tokens: tokens, proposals: proposals, environment: environment)
     }
 
     private func transport(_ index: Int) async -> FakeTransport {
@@ -354,6 +357,42 @@ final class SignInWaysTests: XCTestCase {
         await next.deliver(["id": "c3", "result": ["joined": []]])
         _ = try await use.value
         XCTAssertNil(session.record.passkeyPageSince)
+    }
+
+    func testThePagesMemoryOutlivesTheSignInSheetSavingItsOlderCopyOfTheRecord() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "apron-page-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SessionStore(serverStore: ServerStore(directory: directory), tokens: tokens, environment: makeEnvironment(domains: .none))
+        let opened = store.add(record).record
+        let live = try XCTUnwrap(store.session(for: record.id))
+        let socket = await transport(0)
+        await eventually("signed out") { live.status == .signedOut }
+        let use = Task { try await live.usePasskey(.login, with: StubAuthenticator(assertion)) }
+        _ = await frames(socket, count: 1)
+        await socket.deliver(["id": "c1", "result": Self.loginOptions])
+        let authorization: Authorization
+        do {
+            _ = try await use.value
+            return XCTFail("expected the page")
+        } catch PasskeyPageRoute.needed(let needed) {
+            authorization = needed
+        }
+        let finish = Task { try await live.finish(authorization, returnedTo: URL(string: "app.ladle.ios:/signed-in?code=Pk9&state=q8Rz")!) }
+        _ = await frames(socket, count: 3)
+        await socket.deliver(["id": "c2", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "st_1"]])
+        await socket.deliver(["id": "c3", "result": ["joined": []]])
+        try await finish.value
+
+        // The sheet opened before the sign-in, then saves a new name with the record it opened on.
+        var renamed = opened
+        renamed.label = "Work"
+        await store.save(renamed)
+        XCTAssertEqual(live.record.passkeyPageSince, Self.now)
+        XCTAssertEqual(live.record.account?.userID, "ada")
+        let saved = try XCTUnwrap(ServerStore(directory: directory).load().first)
+        XCTAssertEqual(saved.label, "Work")
+        XCTAssertEqual(saved.passkeyPageSince, Self.now)
+        XCTAssertEqual(saved.account?.userID, "ada")
     }
 
     func testAPassKeyAddedOnThePageFinishesOnTheConnectionSignedInToItsAccount() async throws {
