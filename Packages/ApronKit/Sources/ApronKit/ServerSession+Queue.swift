@@ -101,7 +101,8 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
         return false
     }
 
-    /// Waiting and never sent: a later change to the same thing may take its place.
+    /// Waiting and not yet taken to go (`sentParams` is fixed the moment it is): a later change
+    /// to the same thing may take its place.
     var isMergeable: Bool { state == .sending && sentParams == nil }
 }
 
@@ -254,8 +255,8 @@ extension QueuedAction {
 /// Changes to the same thing merge while they wait and have never gone: one reaction set per
 /// message, dropped once it is back to what the server holds; a second edit replaces the first; a
 /// delete drops the edits and reactions waiting for its message; a mute replaces the one waiting
-/// for the same room; a join and a leave of the same room cancel out. Once an action went, its
-/// params are fixed (§1.2), so a later change queues after it.
+/// for the same room; a join and a leave of the same room cancel out. Once an action is taken to
+/// go, before even its room is joined, its params are fixed (§1.2), so a later change queues after it.
 ///
 /// As each goes: an edit or a reaction on a message deleted meanwhile fails with that reason; a
 /// delete of a message already deleted, a join of a room already joined, a leave of a room not
@@ -477,14 +478,38 @@ extension ServerSession {
             if went { queueSent += 1 }
         }
         switch action.kind {
+        case .edit(let snapshot, _):
+            if store.message(snapshot.messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
+        case .reactions(let messageID, _, _):
+            if store.message(messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
+        case .delete(let snapshot):
+            if store.message(snapshot.messageID)?.isTombstone == true { return done(went: false) }
+        case .join(let roomID):
+            if joinedRoomIDs.contains(roomID) { return done(went: false) }
+        case .leave(let roomID):
+            if !joinedRoomIDs.contains(roomID), store.room(roomID) != nil { return done(went: false) }
+        case .mute(_, let end):
+            if let end, !end.isActive(at: environment.now()) { return done(went: false) }
+        case .message, .createRoom:
+            break
+        }
+        // Taken, before anything is awaited: from here it is this request, so a change made while
+        // it goes, even while its room is joined first, queues behind it rather than merging into it.
+        let (method, params) = action.sentParams.map { (Self.method(of: action.kind), $0) } ?? request(for: action.kind)
+        if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
+        switch action.kind {
         case .message(let message):
-            let params = action.sentParams ?? .object(Self.messageParams(message.text, in: message.roomID, replyTo: message.replyTo,
-                                                                         mentions: message.mentions, links: message.links,
-                                                                         attachments: message.attachments))
-            if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
             try await joinFirst(message.roomID)
             sentMessage(in: message.roomID)
-            let result = try await request("message", params, id: action.requestID)
+        case .reactions(_, let roomID, _):
+            try await joinFirst(roomID)
+        default:
+            break
+        }
+        // Gone meanwhile, as when the session forgot its outbox.
+        guard outbox.contains(where: { $0.id == action.id }) else { return }
+        if case .message(let message) = action.kind {
+            let result = try await request(method, params, id: action.requestID)
             startWrites(for: message.attachments, listedIn: result, roomID: message.roomID)
             // The server logged nothing (§3.5.1): there is no message to hand the row to.
             if let logged = LogID(result["message_id"]) {
@@ -494,26 +519,13 @@ extension ServerSession {
                 done()
             }
             return
-        case .edit(let snapshot, _):
-            if store.message(snapshot.messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
-        case .reactions(let messageID, let roomID, _):
-            if store.message(messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
-            try await joinFirst(roomID)
-        case .delete(let snapshot):
-            if store.message(snapshot.messageID)?.isTombstone == true { return done(went: false) }
-        case .join(let roomID):
-            if joinedRoomIDs.contains(roomID) { return done(went: false) }
-            arrivals.mine(roomID)
-        case .leave(let roomID):
-            if !joinedRoomIDs.contains(roomID), store.room(roomID) != nil { return done(went: false) }
-        case .mute(_, let end):
-            if let end, !end.isActive(at: environment.now()) { return done(went: false) }
-        case .createRoom:
-            arrivals.creating += 1
+        }
+        switch action.kind {
+        case .join(let roomID): arrivals.mine(roomID)
+        case .createRoom: arrivals.creating += 1
+        default: break
         }
         defer { if case .createRoom = action.kind { arrivals.creating -= 1 } }
-        let (method, params) = action.sentParams.map { (Self.method(of: action.kind), $0) } ?? request(for: action.kind)
-        if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
         // An edit shows as saved until its echo arrives, as a save sent at once does.
         if case .edit(let snapshot, _) = action.kind, let stored = store.message(snapshot.messageID) {
             pendingEdits[snapshot.messageID] = PendingEdit(base: stored.logID, shown: snapshot)

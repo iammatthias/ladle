@@ -153,6 +153,34 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await eventually("drained") { session.outbox.isEmpty }
     }
 
+    func testUndoingAReactionWhileItsRoomIsBeingJoinedSendsTheCorrectionAfterIt() async throws {
+        await socket.deliver(["method": "message", "params": ["message_id": "400", "log_id": "400", "room_id": "other",
+                                                              "from": ["user_id": "bo"], "body": ["text": "elsewhere"]]])
+        await eventually("the other room's message") { session.store.message(LogID("400")!) != nil }
+        await goAway()
+        try await session.toggleReaction("👍", on: LogID("400")!)
+
+        let next = try await comeBack()
+        let join = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([join]), [#"room_join room_id="other""#])
+        try await session.toggleReaction("👍", on: LogID("400")!)
+        XCTAssertEqual(session.shownReactions(on: LogID("400")!)?.map(\.emoji) ?? [], [], "the undo shows at once")
+
+        await answer(join, on: next)
+        let reaction = await frames(after: 3, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([reaction]), [#"reactions emojis=["👍"] message_id="400""#], "taken by the drain, it can't be called back")
+        await answer(reaction, on: next)
+        var correction = await frames(after: 4, on: next, expecting: 1)[0]
+        if correction["method"] == "room_join" {
+            // No membership record came back, so the room still reads as not joined.
+            await answer(correction, on: next)
+            correction = await frames(after: 5, on: next, expecting: 1)[0]
+        }
+        XCTAssertEqual(requests([correction]), [#"reactions emojis=[] message_id="400""#], "the undo goes after it as the whole set (§4.7)")
+        await answer(correction, on: next)
+        await eventually("drained") { session.outbox.isEmpty }
+    }
+
     func testChangesToTheSameThingMergeWhileTheyWait() async throws {
         let mine = try XCTUnwrap(session.store.message(LogID("201")!))
         await goAway()
