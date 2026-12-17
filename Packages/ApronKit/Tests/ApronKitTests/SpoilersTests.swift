@@ -33,7 +33,7 @@ final class SpoilersTests: XCTestCase {
     }
 
     func testBarsThatOpenOrCloseNothingStayAsWritten() {
-        for source in ["a || b", "a | b", "||open", "shut||", "||\n||"] {
+        for source in ["a || b", "a || b||", "a | b", "||open", "shut||", "||\n||"] {
             XCTAssertEqual(shown(source), source, source)
         }
         XCTAssertEqual(shown("`||code||`"), "||code||", "in code")
