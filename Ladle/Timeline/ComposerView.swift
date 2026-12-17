@@ -215,6 +215,11 @@ struct ComposerView: View {
         .onChange(of: draft.field.text) { old, new in
             // A line break on a list item carries the list on; `-[] ` becomes a checkbox (#243).
             if !isCommand, let edit = ListContinue.typed(from: old, to: new) { apply(edit) }
+            // Only what was typed in the field: a draft swapped in while it is not focused stays as it is.
+            else if focused, let change = QuoteContinue.typed(from: old, to: new) {
+                draft.field.text = change.text
+                selection = TextSelection(insertionPoint: change.caret)
+            }
             // Sent from any path, or emptied: the panel closes.
             if new.isEmpty { panel = nil }
             if let grownAt, !new.contains("\n"), new.utf16.count < grownAt { self.grownAt = nil }
