@@ -115,7 +115,7 @@ struct ArchiveViewer: View {
 private struct ArchiveRooms: View {
     let session: ServerSession
     @Binding var place: ApronLink?
-    @State private var reminders = Reminders(store: InMemoryReminderStore(), notifier: SilentReminderNotifier())
+    @State private var reminders = Reminders(store: InMemoryReminderStore())
     @State private var hidden = HiddenDescriptions()
     @State private var drafts = Drafts()
 

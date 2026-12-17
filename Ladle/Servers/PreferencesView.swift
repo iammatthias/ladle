@@ -1,11 +1,11 @@
 import ApronKit
 import SwiftUI
 
-/// Preferences, as apron-web's (#184): Profile, Notifications, Appearance, Media and History, in
+/// Preferences, as apron-web's (#184): Profile, Appearance, Media and History, in
 /// its order, each a screen of its own. It opens at a section when asked (`openPreferences`), as
 /// apron-web's `preferencesOpener`, and Back steps through the sections opened, as the web's
-/// address does. Profile and Notifications are per server: opened for one server, they show it;
-/// opened from the server list, they list the servers signed in.
+/// address does. Profile is per server: opened for one server, it shows it; opened from the
+/// server list, it lists the servers signed in.
 struct PreferencesView: View {
     let store: SessionStore
     /// The server Preferences was opened for, from its profile bar.
@@ -40,7 +40,6 @@ struct PreferencesView: View {
             .navigationDestination(for: PreferencesSection.self) { section in
                 switch section {
                 case .profile: ProfilePreferences(store: store, server: server)
-                case .notifications: NotificationsPreferences(store: store, server: server)
                 case .appearance: AppearanceView(editor: editor)
                 case .media: MediaPreferences(store: store)
                 case .history: HistoryPreferences(store: store)

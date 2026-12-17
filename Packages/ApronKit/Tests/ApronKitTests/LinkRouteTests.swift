@@ -53,13 +53,6 @@ final class LinkRouteTests: XCTestCase {
         XCTAssertNil(LinkRoute(try link("apron:?room=general"), records: [home]))
     }
 
-    func testATappedReminderOpensItsMessageWhileItsServerIsSaved() throws {
-        let key = ReminderKey(server: home.id, roomID: "general", messageID: LogID("1793091900000")!)
-        XCTAssertEqual(LinkRoute(key, records: [home]),
-                       .place(home.id, ApronLink(server: home.url, room: "general", message: LogID("1793091900000"))))
-        XCTAssertNil(LinkRoute(key, records: []))
-    }
-
     func testAPlaceLinkOnAServerWithTwoAccountsGoesToTheOneThatSeesIt() throws {
         let place = try link("https://link.apron.chat/#server=wss://home.example/ws&room=ops&message=1793091900000")
         XCTAssertEqual(LinkRoute(place, records: [home, bot], sees: { $0 == bot.id }), .place(bot.id, place))

@@ -53,7 +53,6 @@ enum Screen: String, CaseIterable {
     case readReceipts = "read-receipts", profileReceipts = "profile-receipts"
     case roomsNewerServer = "rooms-newer-server", serverPaneNewer = "server-pane-newer"
     case roomsStarting = "rooms-starting", roomStarting = "room-starting", timelineFirstPage = "timeline-first-page", roleOverflow = "role-overflow"
-    case notifications, notifyOffer = "notify-offer", notifyOfferTimeline = "notify-offer-timeline"
     // Last of the phone shots: Browse Rooms lists the garden and the book club into home's store,
     // which the `#` list would then offer.
     case roomsOrdered = "rooms-ordered", roomsFolded = "rooms-folded", roomsThreadsFolded = "rooms-threads-folded", roomsReorder = "rooms-reorder"
@@ -120,8 +119,6 @@ enum Renderer {
         mentionRun = await PreviewFixtures.makeMentionRunStore()
         newer = await PreviewFixtures.makeNewerServerStore()
         starting = PreviewFixtures.makeStartingStore()
-        notify = await PreviewFixtures.makeNotifyStore()
-        notifyOffer = await PreviewFixtures.makeNotifyOfferStore()
         reactionNews = await PreviewFixtures.makeStore(reactionNews: true)
         twoAccounts = await PreviewFixtures.makeTwoAccountsStore()
         let firstListed = home.roomTree.map(\.roomID)
@@ -228,10 +225,6 @@ enum Renderer {
     /// The changelog opened at an old message, with the gap row between its window and the newest page.
     static var hole = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
     static var mentionRun = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
-    /// Notifications on with push on home (`PreviewFixtures.makeNotifyStore`).
-    static var notify = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
-    /// The offer to turn notifications on, after a mention (`PreviewFixtures.makeNotifyOfferStore`).
-    static var notifyOffer = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
     /// New reactions to Sam's messages in #general (`PreviewFixtures.newReactions`).
     static var reactionNews = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
     /// Home as Sam and as the Sous Chef bot (`PreviewFixtures.makeTwoAccountsStore`).
@@ -288,11 +281,6 @@ enum Renderer {
             })
         case .serverPaneNewer:
             AnyView(newer.session(for: PreviewFixtures.newerID).map { ServerPaneView(session: $0) })
-        case .notifications:
-            AnyView(PreferencesView(store: notify, request: PreferencesRequest(section: .notifications, server: PreviewFixtures.homeID)))
-        case .notifyOffer:
-            // Above the profile bar, saying Preferences is where to change it.
-            AnyView(PhoneShot(store: notifyOffer, server: PreviewFixtures.homeID).environment(\.sessionStore, notifyOffer))
         case .roomsUnseenReactions:
             // #general's row with its unread count and, beside it, the new reactions to your messages.
             AnyView(PhoneShot(store: reactionNews, server: PreviewFixtures.homeID, returningFrom: PreviewFixtures.busyRoomID))
@@ -303,14 +291,6 @@ enum Renderer {
                     TimelineView(session: session, roomID: PreviewFixtures.busyRoomID, reminders: reactionNews.reminders,
                                  hidden: reactionNews.hiddenDescriptions, drafts: Drafts())
                 }
-            })
-        case .notifyOfferTimeline:
-            // On iPhone, above the composer of the room being read.
-            AnyView(notifyOffer.session(for: PreviewFixtures.homeID).map { session in
-                NavigationStack {
-                    TimelineView(session: session, roomID: PreviewFixtures.linkRoomID, reminders: notifyOffer.reminders, hidden: notifyOffer.hiddenDescriptions, drafts: Drafts())
-                }
-                .environment(\.sessionStore, notifyOffer)
             })
         default:
             screens(screen, store: store, home: home, staged: staged)
@@ -619,7 +599,7 @@ enum Renderer {
             // The profile bar while paused, over the muted room and its thread's bells.
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.busyRoomID))
         case .notificationsPaused:
-            AnyView(PreferencesView(store: store, request: PreferencesRequest(section: .notifications, server: PreviewFixtures.homeID)))
+            AnyView(PreferencesView(store: store, request: PreferencesRequest(section: .profile, server: PreviewFixtures.homeID)))
         case .preferences:
             AnyView(PreferencesView(store: store))
         case .preferencesMedia:
@@ -704,7 +684,7 @@ enum Renderer {
             // Eun-ji's mention of Sam as it arrives, its ring a third of the way out.
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(pulse: 0.35, scrollTo: "1793092500000")))
-        case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectExternalCode, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .notifications, .notifyOffer, .notifyOfferTimeline, .roomsUnseenReactions, .unseenReactionJump:
+        case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectExternalCode, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .roomsUnseenReactions, .unseenReactionJump:
             // Drawn by `view` from the sign-in store.
             AnyView(EmptyView())
         case .mentionRun:
@@ -904,8 +884,8 @@ enum Renderer {
 
     static func seedReminder(_ shown: Bool, in store: SessionStore, home: ServerSession) async {
         guard let message = home.timeline(PreviewFixtures.busyRoomID).last(where: { $0.from.userID == "bram" }) else { return }
-        let reminder = home.reminder(for: message, due: .now.addingTimeInterval(3630))
-        if shown { await store.reminders.set(reminder) } else { await store.reminders.remove(reminder.key) }
+        let key = home.reminderKey(for: message)
+        if shown { store.reminders.set(Reminder(key: key, due: .now.addingTimeInterval(3630))) } else { store.reminders.remove(key) }
     }
 
     static func capture(_ scene: UIWindowScene, to url: URL) {
@@ -1149,7 +1129,7 @@ struct ArchiveTimelineShot: View {
     var body: some View {
         NavigationStack {
             if let session {
-                TimelineView(session: session, roomID: roomID, reminders: Reminders(store: InMemoryReminderStore(), notifier: SilentReminderNotifier()),
+                TimelineView(session: session, roomID: roomID, reminders: Reminders(store: InMemoryReminderStore()),
                              hidden: HiddenDescriptions(), drafts: Drafts())
             }
         }

@@ -6,8 +6,8 @@ import SwiftUI
 /// pane's Edit Profile, as a sheet of its own (`standalone`). Your avatar with Change and Remove,
 /// your display name and the `@user_id` the server assigned, your bio where the server keeps one,
 /// Revert and Save, the status picker with what the server answered, and how you sign in, with
-/// Sign Out. Each server has its own. Pause notifications is in Preferences > Notifications, as
-/// on the web.
+/// Sign Out, and Pause notifications, which the web moved to a Notifications screen Ladle does
+/// not have. Each server has its own.
 struct YouView: View {
     let session: ServerSession
     /// A sheet of its own, with Done, rather than a screen in Preferences.
@@ -56,6 +56,7 @@ struct YouView: View {
                     identity(you)
                     if session.keepsBio { bio }
                     if session.maySetStatus { status }
+                    if session.mayMute { PauseSection(session: session) }
                     if session.offersReadReceipts { readReceipts }
                 }
                 signIn

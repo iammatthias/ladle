@@ -10,7 +10,7 @@ import Foundation
 public actor ArchiveServer: FrameTransport {
     public static let capabilities = ["history", "rooms", "reactions", "ext:settings", "ext:permissions", "ext:archive"]
     /// Requests that would change something: refused, where any other unknown request is `unsupported`.
-    static let writes: Set<String> = ["message", "reactions", "room_set", "room_join", "room_leave", "me", "status", "command", "push_register", "push_unregister"]
+    static let writes: Set<String> = ["message", "reactions", "room_set", "room_join", "room_leave", "me", "status", "command"]
     /// Who reads an archive that was saved signed out.
     static let viewer: JSONValue = ["user_id": "archive_viewer", "name": "Viewer"]
 

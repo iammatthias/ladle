@@ -99,10 +99,6 @@ final class AccountsTests: XCTestCase {
         store.drafts[DraftKey(server: sousID, roomID: "general")] = ComposerDraft(field: DraftField(text: "from the bot"))
         await sam.flushKept()
         await sous.flushKept()
-        let samNotify = NotificationSettings.account(server: samID, userID: "sam", guest: false)
-        let sousNotify = NotificationSettings.account(server: sousID, userID: "sous", guest: false)
-        store.alerts.settings.set(.joined, true, for: samNotify)
-        store.alerts.settings.set(.joined, true, for: sousNotify)
 
         await store.remove(samID)
 
@@ -113,7 +109,6 @@ final class AccountsTests: XCTestCase {
         XCTAssertEqual(store.drafts[DraftKey(server: samID, roomID: "general")].field.text, "")
         XCTAssertEqual(store.drafts[DraftKey(server: sousID, roomID: "general")].field.text, "from the bot")
         XCTAssertEqual(Set(history.sizes().keys), [KeptAccount(server: sousID, userID: "sous")])
-        XCTAssertEqual(store.alerts.settings.scopes.keys.sorted(), [sousNotify])
         XCTAssertEqual(sous.readPositions, ["general": LogID("7")!])
         XCTAssertEqual(store.heading(for: sous), "Home", "alone now, so the server's name is enough")
         XCTAssertEqual(store.liveSessions(for: url).map(\.record.id), [sousID])

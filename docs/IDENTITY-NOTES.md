@@ -111,7 +111,3 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
     `https://<rpID>` (the forum reply above); that the association is picked up from the
     owner's server (Apple's CDN caches the file); `ASWebAuthenticationSession`'s `.https`
     callback with a `webcredentials` domain; and the cross-device (QR) passkey path.
-- Push while closed is built and off: `LADLE_PUSH` in `Config/Domains.xcconfig` (`development` or
-  `production`) adds `aps-environment` through `scripts/associated-domains.sh` and the Info.plist
-  key `LadlePushEnvironment`. Leave it empty until the App ID has Push Notifications and a relay
-  runs (docs/PUSH.md); with it set and no capability, automatic signing fails.

@@ -1,13 +1,12 @@
 import ApronKit
 import SwiftUI
 
-/// apron-web's Pause notifications (`PauseNotifications`), in Preferences > Notifications for one
-/// server: a Pause… menu of how long, or Resume while paused, which only ask; the line changes
-/// when the server's `status` says so, perhaps shorter.
+/// apron-web's Pause notifications (`PauseNotifications`), in Profile for one server: a Pause…
+/// menu of how long, or Resume while paused, which only ask; the line changes when the server's
+/// `status` says so, perhaps shorter. Ladle raises no notifications itself; the pause silences
+/// the account's other apps.
 struct PauseSection: View {
     let session: ServerSession
-    /// The server's name, where Notifications lists several.
-    var header: String?
     /// What the server refused of the last Pause or Resume (§4.5: nothing changed), until the next.
     @State private var refused: (title: String, message: String)?
     @State private var pausing = false
@@ -41,7 +40,7 @@ struct PauseSection: View {
                     .listRowInsets(EdgeInsets(top: Tokens.Space.s2, leading: Tokens.Space.s4, bottom: Tokens.Space.s2, trailing: Tokens.Space.s4))
             }
         } header: {
-            Text(header.map { "Pause Notifications on \($0)" } ?? "Pause Notifications").formHeader()
+            Text("Pause Notifications").formHeader()
         } footer: {
             if session.pause == nil {
                 Text("Silence notifications on all your devices for a while. Only you see it.").formFooter()

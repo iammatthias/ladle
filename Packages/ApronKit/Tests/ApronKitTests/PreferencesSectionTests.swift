@@ -3,7 +3,7 @@ import XCTest
 
 final class PreferencesSectionTests: XCTestCase {
     func testSectionsAreApronWebsInItsOrder() {
-        XCTAssertEqual(PreferencesSection.allCases.map(\.rawValue), ["profile", "notifications", "appearance", "media", "history"])
+        XCTAssertEqual(PreferencesSection.allCases.map(\.rawValue), ["profile", "appearance", "media", "history"])
         XCTAssertEqual(PreferencesSection(rawValue: "media"), .media)
         XCTAssertNil(PreferencesSection(rawValue: "nope"))
     }

@@ -37,8 +37,6 @@ public final class SessionStore {
     public let attention: Attention
     /// Read Receipts on this device, for every server, kept beside `servers.json`.
     public let receiptSettings: ReceiptSettings
-    /// Message notifications and the app badge, for every server, kept beside `servers.json`.
-    public let alerts: MessageAlerts
     /// How long history is kept on this device, for every server, kept beside `servers.json`.
     public let historySettings: HistorySettings
     /// Where each server's history is kept (`History`, beside `servers.json`); nil keeps none.
@@ -52,7 +50,6 @@ public final class SessionStore {
     /// `serverStore` nil keeps the list, the read positions, the reminders and the drafts in memory
     /// only. A kept store sweeps staged files no draft holds.
     public init(serverStore: ServerStore?, tokens: any TokenStore, environment: ServerSession.Environment = .live,
-                notifier: any ReminderNotifier = SilentReminderNotifier(), messageNotifier: (any MessageNotifier)? = nil,
                 historyFiles: (any HistoryFiles)? = nil) {
         self.serverStore = serverStore
         self.tokens = tokens
@@ -60,12 +57,9 @@ public final class SessionStore {
         self.historyFiles = historyFiles ?? serverStore.map { FileHistoryFiles(directory: $0.directory) }
         historySettings.keptBytes = self.historyFiles?.sizes() ?? [:]
         positions = serverStore.map { FileReadPositionStore(directory: $0.directory) } ?? InMemoryReadPositionStore()
-        reminders = Reminders(store: serverStore.map { FileReminderStore(directory: $0.directory) } ?? InMemoryReminderStore(),
-                              notifier: notifier)
+        reminders = Reminders(store: serverStore.map { FileReminderStore(directory: $0.directory) } ?? InMemoryReminderStore())
         mediaSettings = MediaSettings(directory: serverStore?.directory)
         receiptSettings = ReceiptSettings(directory: serverStore?.directory)
-        alerts = MessageAlerts(settings: NotificationSettings(directory: serverStore?.directory),
-                               notifier: messageNotifier ?? RecordingMessageNotifier())
         linkPreviews = DraftLinkPreviews(fetch: environment.fetchLinkSite, now: environment.now)
         appearance = AppearanceSettings(directory: serverStore?.directory)
         hiddenDescriptions = HiddenDescriptions(directory: serverStore?.directory)
@@ -154,18 +148,16 @@ public final class SessionStore {
     }
 
     /// Stops the session and forgets the record: its token, kept history, read positions,
-    /// reminders, drafts, notification scopes, the descriptions put away there, how its rooms
-    /// list was arranged and the reactions seen there. Another account saved on the same server
-    /// keeps all of its own.
+    /// reminders, drafts, the descriptions put away there, how its rooms list was arranged and the
+    /// reactions seen there. Another account saved on the same server keeps all of its own.
     public func remove(_ id: UUID) async {
         if let session = sessions.removeValue(forKey: id) {
-            await session.unregisterPush()
             await session.stop()
             session.forgetKept(of: nil)
         }
         historyFiles?.remove(server: id, userID: nil)
         historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
-        await reminders.removeAll(server: id)
+        reminders.removeAll(server: id)
         drafts.removeAll(server: id)
         hiddenDescriptions.removeAll(server: id)
         addedRooms.removeAll(server: id)
@@ -173,11 +165,9 @@ public final class SessionStore {
         roomArrangement.removeAll(server: id)
         seenReactions.removeAll(server: id)
         positions.remove(server: id)
-        alerts.settings.removeAll(server: id)
         records.removeAll { $0.id == id }
         try? tokens.setToken(nil, for: id)
         save()
-        await updateBadge()
     }
 
     @discardableResult
@@ -189,68 +179,10 @@ public final class SessionStore {
                                     environment: environment)
         session.onRecordChange = { [weak self] changed in self?.accountChanged(changed) }
         session.onInput = { [weak self] in self?.attention.input() }
-        session.onArrivals = { [weak self] arrivals in
-            guard let self else { return }
-            Task {
-                await self.alerts.arrived(arrivals)
-                await self.updateBadge()
-            }
-        }
-        session.onSignedIn = { [weak self, weak session] in
-            guard let self, let session else { return }
-            Task { await self.syncPush(session) }
-            if pushInBuild, alerts.isOn == false,
-               session.pushBlocker(inBuild: true, relay: alerts.settings.relay, endpoint: alerts.settings.endpoint) == nil {
-                alerts.offerAtSignIn()
-            }
-        }
-        session.onRead = { [weak self] account, roomID, messageID in
-            guard let self else { return }
-            Task {
-                await self.alerts.read(roomID, through: messageID, account: account)
-                await self.updateBadge()
-            }
-        }
         if attention.idle { session.setIdle(true, inputAt: attention.inputAt) }
         sessions[record.id] = session
         session.start()
         return session
-    }
-
-    /// This build can register for APNs (its `aps-environment` entitlement, docs/PUSH.md).
-    public var pushInBuild = false
-
-    /// Registers push for a session's account where it can alert while Ladle is closed, with
-    /// notifications on here; otherwise unregisters it.
-    public func syncPush(_ session: ServerSession) async {
-        let settings = alerts.settings
-        guard alerts.isOn, let account = session.notifyAccount, let endpoint = settings.endpoint,
-              session.pushBlocker(inBuild: pushInBuild, relay: settings.relay, endpoint: endpoint) == nil else {
-            await session.unregisterPush()
-            return
-        }
-        await session.registerPush(endpoint, pushID: settings.pushID(of: account), scopes: settings.scopes(of: account))
-    }
-
-    /// The Notifications switch, or the offer's Turn on or Not now: push and the badge follow it.
-    public func setNotifications(_ on: Bool) async {
-        if on { await alerts.turnOn() } else { await alerts.turnOff() }
-        await syncPush()
-        await updateBadge()
-    }
-
-    /// Every server registers again: the switch, a scope, the relay or its endpoint changed.
-    public func syncPush() async {
-        for session in sessions.values { await syncPush(session) }
-    }
-
-    /// Every server's unread messages from others but the quiet ones in muted rooms
-    /// (`ServerSession.badgeCount`).
-    public var badgeCount: Int { sessions.values.reduce(0) { $0 + $1.badgeCount } }
-
-    /// Shows `badgeCount` as the app badge, as apron-web does while it is in view.
-    public func updateBadge() async {
-        await alerts.setBadge(badgeCount)
     }
 
     private func accountChanged(_ record: ServerRecord) {

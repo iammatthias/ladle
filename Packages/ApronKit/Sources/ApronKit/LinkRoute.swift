@@ -52,12 +52,6 @@ public enum LinkRoute: Hashable, Sendable {
             self = .chooseAccount(AccountChoice(link: link, token: nil, accounts: pool))
         }
     }
-
-    /// A tapped reminder's message, as a link to it on its saved server; nil once the server is gone.
-    public init?(_ reminder: ReminderKey, records: [ServerRecord]) {
-        guard let record = records.first(where: { $0.id == reminder.server }) else { return nil }
-        self = .place(record.id, ApronLink(server: record.url, room: reminder.roomID, message: reminder.messageID))
-    }
 }
 
 /// The accounts a link could go to, for the user to pick one: the saved records on the link's
