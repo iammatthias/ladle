@@ -140,12 +140,13 @@ struct TimelineView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // Its first page (and thread listing) on the way, nothing shown yet: placeholder rows
-                // where the newest messages will be, as apron-web's TimelineLoading (#173).
-                let held = session.held.contains(roomID) || (session.histories[roomID] == nil && session.timeline(roomID).isEmpty)
+                let standIn = session.paneStandIn(roomID, readingLocally: loading.readingLocally)
+                let held = standIn != nil
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let intro = session.privateIntro(roomID) { PrivateIntroCard(session: session, intro: intro) }
-                    if held {
+                    if case .unavailable(let title, let detail) = standIn {
+                        EmptyState(title: title, detail: detail) { EmptyView() }
+                    } else if held {
                         let thread = session.store.room(roomID)?.parentRoomID != nil
                         VStack(spacing: Tokens.Space.s3) {
                             SkeletonRows(count: thread ? 3 : 6)
@@ -155,7 +156,7 @@ struct TimelineView: View {
                     } else if session.canLoadOlder(roomID) {
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: Tokens.Size.touchTarget)
-                            .task(id: session.histories[roomID]?.olderBefore) {
+                            .task(id: OlderLoad(before: session.histories[roomID]?.olderBefore, signedIn: session.status == .signedIn)) {
                                 do { try await session.loadOlder(roomID) } catch { problem = errorText(error) }
                             }
                     } else if session.historyEnd(of: roomID) == .signInForOlder {
@@ -1668,4 +1669,11 @@ struct OpenRoomAction {
     let open: (String) -> Void
     init(_ open: @escaping (String) -> Void) { self.open = open }
     func callAsFunction(_ roomID: String) { open(roomID) }
+}
+
+/// What starts loading older messages again: the page to load before, and being signed in, so a
+/// load skipped while away runs once the connection is back.
+private struct OlderLoad: Hashable {
+    let before: LogID?
+    let signedIn: Bool
 }

@@ -162,8 +162,9 @@ struct RootView: View {
         path = [.server(id)] + (room.map { [.room(id, $0)] } ?? [])
     }
 
-    /// Reconnects every session when the network comes back, rather than waiting out a backoff
-    /// or a handshake sent into the network that went away (apron-web #216).
+    /// Tells every session when the network goes, so the pane says Offline and reads what is kept,
+    /// and when it comes back, to reconnect at once rather than wait out a backoff or a handshake
+    /// sent into the network that went away (apron-web #216, #338).
     private func watchNetwork() async {
         let monitor = NWPathMonitor()
         let paths = AsyncStream<NWPath.Status> { continuation in
@@ -171,14 +172,8 @@ struct RootView: View {
             continuation.onTermination = { _ in monitor.cancel() }
             monitor.start(queue: DispatchQueue(label: "ladle.network"))
         }
-        var previous: NWPath.Status?
         for await status in paths {
-            if status == .satisfied, previous == .unsatisfied {
-                for record in store.records {
-                    store.session(for: record.id)?.networkReturned()
-                }
-            }
-            previous = status
+            store.networkChanged(available: status == .satisfied)
         }
     }
 }

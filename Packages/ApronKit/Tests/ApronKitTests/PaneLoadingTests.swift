@@ -136,6 +136,19 @@ final class PaneLoadingTests: XCTestCase {
         XCTAssertEqual(loading.shown, PaneLoading.Shown(pill: "Checking for new replies…", older: "Loading earlier replies…"))
     }
 
+    func testAwayPastTheQuietMomentsReadsLocallyAndOfflineAtOnceWithNoReconnectingPill() {
+        var loading = PaneLoading()
+        loading.update(PaneLoading.Input(reconnecting: true, away: true), at: t(0))
+        XCTAssertFalse(shown(loading, at: 1.499).readingLocally)
+        XCTAssertTrue(shown(loading, at: 1.5).readingLocally)
+        loading.update(PaneLoading.Input(), at: t(3))
+        XCTAssertFalse(loading.shown.readingLocally, "signed in again, the pane reads the server")
+
+        loading.update(PaneLoading.Input(reconnecting: true, away: true, offline: true), at: t(10))
+        XCTAssertTrue(loading.shown.readingLocally)
+        XCTAssertNil(shown(loading, at: 20).pill, "offline, the Offline pill says so in place of Reconnecting")
+    }
+
     func testOlderMessagesLoadingShowAtTheTopOnTheSameTiming() {
         var loading = PaneLoading()
         loading.update(PaneLoading.Input(loadingOlder: true), at: t(0))

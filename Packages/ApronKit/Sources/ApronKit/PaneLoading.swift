@@ -65,11 +65,16 @@ public struct PaneLoading: Hashable, Sendable {
         public var othersCatchingUp = false
         public var loadingOlder = false
         public var isThread = false
+        /// Not signed in, with an account to sign back in as (`ServerSession.isAway`).
+        public var away = false
+        /// Away with no network (`ServerSession.isOffline`): the pane reads what is kept at once.
+        public var offline = false
 
         public init(reconnecting: Bool = false, paneCatchingUp: Bool = false, othersCatchingUp: Bool = false,
-                    loadingOlder: Bool = false, isThread: Bool = false) {
+                    loadingOlder: Bool = false, isThread: Bool = false, away: Bool = false, offline: Bool = false) {
             (self.reconnecting, self.paneCatchingUp, self.othersCatchingUp, self.loadingOlder, self.isThread) =
                 (reconnecting, paneCatchingUp, othersCatchingUp, loadingOlder, isThread)
+            (self.away, self.offline) = (away, offline)
         }
     }
 
@@ -80,9 +85,12 @@ public struct PaneLoading: Hashable, Sendable {
         public var catchingUpLine = false
         /// The pill at the top of the timeline.
         public var older: String?
+        /// Offline, or away past the first quiet moments, as apron-web's `readingLocally`: the pane
+        /// shows what this device kept and no loading placeholders (`ServerSession.paneContent`).
+        public var readingLocally = false
 
-        public init(pill: String? = nil, catchingUpLine: Bool = false, older: String? = nil) {
-            (self.pill, self.catchingUpLine, self.older) = (pill, catchingUpLine, older)
+        public init(pill: String? = nil, catchingUpLine: Bool = false, older: String? = nil, readingLocally: Bool = false) {
+            (self.pill, self.catchingUpLine, self.older, self.readingLocally) = (pill, catchingUpLine, older, readingLocally)
         }
     }
 
@@ -93,6 +101,9 @@ public struct PaneLoading: Hashable, Sendable {
     /// When the latest way back began, which starts its quiet moments.
     private var wayBackSince: Date?
     private var quietEnds: Date?
+    /// When the session last went away, which starts the quiet moments before it reads locally.
+    private var awaySince: Date?
+    private var awayQuietEnds: Date?
     private var pillWords = ""
     private var olderWords = ""
     public private(set) var shown = Shown()
@@ -101,7 +112,7 @@ public struct PaneLoading: Hashable, Sendable {
 
     /// When `shown` changes by itself if the input stays as it is: `advance(to:)` then.
     public var nextChange: Date? {
-        [quietEnds, checking.nextChange, updating.nextChange, olderFlag.nextChange].compactMap(\.self).min()
+        [quietEnds, awayQuietEnds, checking.nextChange, updating.nextChange, olderFlag.nextChange].compactMap(\.self).min()
     }
 
     /// Takes the input as of `now`. Changes due before then happen first at their own times, so
@@ -113,11 +124,16 @@ public struct PaneLoading: Hashable, Sendable {
 
     private mutating func step(_ input: Input, at now: Date) {
         if input.reconnecting, !self.input.reconnecting { wayBackSince = now }
+        if input.away, !self.input.away { awaySince = now }
         self.input = input
         let ends = wayBackSince?.addingTimeInterval(Self.quiet)
         let quiet = ends.map { now < $0 } ?? false
         quietEnds = quiet ? ends : nil
-        let source = !quiet && (input.paneCatchingUp || input.reconnecting)
+        let awayEnds = input.away ? awaySince?.addingTimeInterval(Self.quiet) : nil
+        let awayQuiet = awayEnds.map { now < $0 } ?? false
+        awayQuietEnds = awayQuiet ? awayEnds : nil
+        // Offline, the Offline pill says so: nothing at the timeline's foot is reconnecting.
+        let source = !quiet && !input.offline && (input.paneCatchingUp || input.reconnecting)
         checking.set(source, at: now)
         updating.set(!quiet && !input.paneCatchingUp && !checking.isOn && input.othersCatchingUp, at: now)
         olderFlag.set(input.loadingOlder, at: now)
@@ -125,7 +141,8 @@ public struct PaneLoading: Hashable, Sendable {
         if source { pillWords = input.reconnecting ? "Reconnecting…" : input.isThread ? "Checking for new replies…" : "Checking for new messages…" }
         if input.loadingOlder { olderWords = input.isThread ? "Loading earlier replies…" : "Loading earlier messages…" }
         shown = Shown(pill: checking.isOn ? pillWords : nil, catchingUpLine: updating.isOn && !checking.isOn,
-                      older: olderFlag.isOn ? olderWords : nil)
+                      older: olderFlag.isOn ? olderWords : nil,
+                      readingLocally: input.offline || (input.away && !awayQuiet))
     }
 
     public mutating func advance(to now: Date) { update(input, at: now) }
@@ -153,7 +170,31 @@ extension ServerSession {
         PaneLoading.Input(reconnecting: reconnectingQuietly, paneCatchingUp: isCatchingUp(roomID),
                           othersCatchingUp: wait(.history) == nil && histories.keys.contains { $0 != roomID && isCatchingUp($0) },
                           loadingOlder: histories[roomID]?.loading == .older,
-                          isThread: store.room(roomID)?.parentRoomID != nil)
+                          isThread: store.room(roomID)?.parentRoomID != nil, away: isAway, offline: isOffline)
+    }
+
+    /// Not signed in, with an account to sign back in as: a way back, a wait between attempts,
+    /// no network, or Disconnect. Not once the server has said to sign in again.
+    public var isAway: Bool {
+        guard you != nil else { return false }
+        switch status {
+        case .signedIn, .signedOut, .stopped(.signedOut): return false
+        default: return true
+        }
+    }
+
+    /// The device has no network and the session is not signed in (apron-web's `offline`).
+    public var isOffline: Bool { !networkAvailable && status != .signedIn }
+
+    /// What a room's pane shows in place of its timeline, or nil for the timeline itself. Its first
+    /// page on the way shows placeholder rows; reading locally (`PaneLoading.Shown.readingLocally`)
+    /// it never does, showing what is kept, or that nothing is.
+    public func paneStandIn(_ roomID: String, readingLocally: Bool) -> PaneStandIn? {
+        let nothingKept = timeline(roomID).isEmpty && (histories[roomID] == nil || held.contains(roomID))
+        guard readingLocally else { return held.contains(roomID) || nothingKept ? .loading : nil }
+        guard nothingKept else { return nil }
+        return isOffline ? .unavailable(title: "Not available offline", detail: "Loads once you’re back online")
+            : .unavailable(title: "Not available yet", detail: "Loads once reconnected")
     }
 
     /// Your dot in the profile bar, as apron-web's ProfileBar: your status once signed in; until
@@ -168,6 +209,13 @@ extension ServerSession {
         guard status != .signedIn, ownPresence != nil else { return nil }
         return ConnectionState(status)?.title(record)
     }
+}
+
+/// What a pane shows while it has no timeline to show.
+public enum PaneStandIn: Hashable, Sendable {
+    /// Placeholder rows where the newest messages will be (apron-web's TimelineLoading).
+    case loading
+    case unavailable(title: String, detail: String)
 }
 
 /// Runs a room's `PaneLoading` on the session's clock (`Environment.now` and `sleep`): it takes

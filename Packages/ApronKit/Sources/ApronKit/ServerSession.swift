@@ -533,6 +533,16 @@ public final class ServerSession {
     /// When a connection was last dropped for staying quiet, for `OpeningTimes.patient`.
     @ObservationIgnored private var lastQuietDrop: ContinuousClock.Instant?
 
+    /// Whether the device has a network, as the app's path monitor last said (`networkChanged`).
+    public private(set) var networkAvailable = true
+
+    /// The device's network went or came back. Its return reconnects at once (`networkReturned`).
+    public func networkChanged(available: Bool) {
+        guard available != networkAvailable else { return }
+        networkAvailable = available
+        if available { networkReturned() }
+    }
+
     /// The network came back (apron-web #216): a connection still opening, or a wait between
     /// attempts, gives way to a new connection at once, its backoff starting over. A session
     /// signed in or signed out keeps its connection; a stopped one starts again.
@@ -1133,6 +1143,9 @@ public final class ServerSession {
             // guest's page back past it, `before` alone, is `denied`, which no other refusal of
             // `before` alone is. The spans loaded stay, as the end.
             histories[roomID]?.olderNeedsSignIn = true
+        } catch Failure.notConnected {
+            // Away, past what the device kept: the page loads once signed in again.
+        } catch Failure.notSignedIn {
         }
     }
 

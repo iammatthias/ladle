@@ -170,6 +170,14 @@ public final class SessionStore {
         save()
     }
 
+    /// Whether the device has a network, as the app's path monitor last said.
+    public private(set) var networkAvailable = true
+
+    public func networkChanged(available: Bool) {
+        networkAvailable = available
+        for session in sessions.values { session.networkChanged(available: available) }
+    }
+
     @discardableResult
     private func startSession(for record: ServerRecord) -> ServerSession {
         let keeping = historyFiles.map { HistoryKeeping(files: $0, settings: historySettings) }
@@ -180,6 +188,7 @@ public final class SessionStore {
         session.onRecordChange = { [weak self] changed in self?.accountChanged(changed) }
         session.onInput = { [weak self] in self?.attention.input() }
         if attention.idle { session.setIdle(true, inputAt: attention.inputAt) }
+        session.networkChanged(available: networkAvailable)
         sessions[record.id] = session
         session.start()
         return session
