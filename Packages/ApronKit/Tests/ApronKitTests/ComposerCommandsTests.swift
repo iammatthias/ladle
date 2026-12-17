@@ -151,6 +151,14 @@ final class ComposerCommandsTests: XCTestCase {
         XCTAssertEqual(session.action(for: DraftField(text: "/kick @bob"), withFiles: false), .command("/kick @bob"), "and the next one goes there first")
     }
 
+    func testAnEmptiedTitleOrDescriptionIsSentEmptyAsTheServerKeepsWhatIsLeftOut() async throws {
+        try await signIn()
+        let edit = Task { try await self.session.editRoom("general", title: " General ", description: "  ") }
+        await expectSent(2, #"{"id":"c3","method":"room_set","params":{"description":"","room_id":"general","title":"General"}}"#)
+        await socket.deliver(["id": "c3", "result": ["room_id": "general"]])
+        try await edit.value
+    }
+
     func testAFailedCommandLeavesANoticeAndGivesTheDraftBack() async throws {
         try await signIn()
         let draft = ComposerDraft(field: DraftField(mode: .reply(LogID("100")!), text: "/topic Deploys"))

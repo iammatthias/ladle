@@ -31,17 +31,14 @@ extension ServerSession {
         store.room(roomID)?.title?.stringValue ?? ""
     }
 
-    /// Saves a room's or thread's title and description with `room_set` (§4.2.4). A save replaces
-    /// every client field, so both go, each left out when emptied, which clears it; `ext`, which
-    /// the server merges, is left as it is. The `room_update` that follows is the truth.
+    /// Saves a room's or thread's title and description with `room_set` (§4.2.4). The server
+    /// merges what it is sent, so both go, an emptied one as `""`, which clears it; `ext` is left
+    /// as it is. The `room_update` that follows is the truth.
     public func editRoom(_ roomID: String, title: String, description: String) async throws {
         try require("rooms")
-        var params: [String: JSONValue] = ["room_id": .string(roomID)]
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let description = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { params["title"] = .string(title) }
-        if !description.isEmpty { params["description"] = .string(description) }
-        _ = try await request("room_set", .object(params))
+        _ = try await request("room_set", ["room_id": .string(roomID),
+                                           "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
+                                           "description": .string(description.trimmingCharacters(in: .whitespacesAndNewlines))])
     }
 
     /// Copy Link's link to a room or thread, which any Apron app opens (Appendix A.4).
