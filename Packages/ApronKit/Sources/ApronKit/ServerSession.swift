@@ -1704,7 +1704,7 @@ public final class ServerSession {
 
     /// Joins `roomID` before writing there when this user has not: writing needs no membership
     /// (§4.2.2), but only members get the broadcast back.
-    private func joinFirst(_ roomID: String) async throws {
+    func joinFirst(_ roomID: String) async throws {
         guard !joinedRoomIDs.contains(roomID), server?.has("rooms") == true, connection != nil, status == .signedIn else { return }
         try await joinNow(roomID)
     }

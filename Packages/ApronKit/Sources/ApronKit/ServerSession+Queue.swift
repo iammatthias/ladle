@@ -481,8 +481,9 @@ extension ServerSession {
             return
         case .edit(let snapshot, _):
             if store.message(snapshot.messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
-        case .reactions(let messageID, _, _):
+        case .reactions(let messageID, let roomID, _):
             if store.message(messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
+            try await joinFirst(roomID)
         case .delete(let snapshot):
             if store.message(snapshot.messageID)?.isTombstone == true { return done(went: false) }
         case .join(let roomID):

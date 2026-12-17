@@ -134,6 +134,23 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(frames[1...].compactMap { $0["id"]?.stringValue }.allSatisfy { $0.hasPrefix("q-") }, true, "each under its queued id")
     }
 
+    func testAReactionQueuedInARoomYouOnlyReadJoinsItBeforeItGoes() async throws {
+        await socket.deliver(["method": "message", "params": ["message_id": "400", "log_id": "400", "room_id": "other",
+                                                              "from": ["user_id": "bo"], "body": ["text": "elsewhere"]]])
+        await eventually("the other room's message") { session.store.message(LogID("400")!) != nil }
+        await goAway()
+        try await session.toggleReaction("👍", on: LogID("400")!)
+
+        let next = try await comeBack()
+        let join = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([join]), [#"room_join room_id="other""#], "joined first, or the reaction would not come back (apron-web #378)")
+        await answer(join, on: next)
+        let reaction = await frames(after: 3, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([reaction]), [#"reactions emojis=["👍"] message_id="400""#])
+        await answer(reaction, on: next)
+        await eventually("drained") { session.outbox.isEmpty }
+    }
+
     func testChangesToTheSameThingMergeWhileTheyWait() async throws {
         let mine = try XCTUnwrap(session.store.message(LogID("201")!))
         await goAway()
