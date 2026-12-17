@@ -32,7 +32,6 @@ public struct ServerInfo: Hashable, Sendable {
     /// Seconds between client pings; nil when the server wants none.
     public var ping: Double?
     public var status: [String]?
-    public var push: JSONValue?
     public var ext: JSONValue?
 
     /// Requires `apron` and `auth`; every other field is optional.
@@ -49,7 +48,6 @@ public struct ServerInfo: Hashable, Sendable {
         signup = Self.strings(params["signup"])
         ping = params["ping"]?.doubleValue
         status = Self.strings(params["status"])
-        push = params["push"]
         ext = params["ext"]
     }
 

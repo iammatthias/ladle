@@ -33,7 +33,7 @@ final class EnvelopeTests: XCTestCase {
     func testServerFrameDecodesTyped() throws {
         let params: JSONValue = [
             "apron": 11, "agent": "impl/1.0", "capabilities": ["history", "edit"], "auth": ["webauthn", "token"],
-            "signup": ["guest"], "welcome": "Hi", "ping": 25, "status": ["dnd"], "push": ["kinds": ["relay"]],
+            "signup": ["guest"], "welcome": "Hi", "ping": 25, "status": ["dnd"],
             "ext": ["irc": ["network": "libera"]], "future": true,
         ]
         let server = try XCTUnwrap(ServerInfo(params: params))
@@ -46,7 +46,6 @@ final class EnvelopeTests: XCTestCase {
         XCTAssertEqual(server.welcome, "Hi")
         XCTAssertEqual(server.ping, 25)
         XCTAssertEqual(server.status, ["dnd"])
-        XCTAssertEqual(server.push, ["kinds": ["relay"]])
         XCTAssertEqual(server.ext, ["irc": ["network": "libera"]])
 
         let minimal = try XCTUnwrap(ServerInfo(params: ["apron": 11, "auth": ["guest"]]))

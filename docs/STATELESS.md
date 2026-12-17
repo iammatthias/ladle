@@ -61,7 +61,6 @@ apron-web's #159 does. Ladle's field is a `TextField`, not an editable with chip
 | `ResolvingLinks` (`App/RootView.swift:167`) | stateless | Wraps `openURL` with `ApronLink.outbound`, which is already in ApronKit. |
 | `SplitLayout` (`App/RootView.swift:181`) | stateless | Lays out the rail, rooms and timeline from bindings. `server(_:in:)` (`:223-226`) picks the saved selection or the first server; one line, kept. |
 | `ErrorText` (`App/ErrorText.swift`) | keep | Words for errors; the app's copy, not protocol behaviour. |
-| `ReminderRoutes`, `LocalReminderNotifier`, `AppDelegate` (`App/ReminderNotifications.swift`) | keep | UserNotifications glue. |
 
 ### Design
 

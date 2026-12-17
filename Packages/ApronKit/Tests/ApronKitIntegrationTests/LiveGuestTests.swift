@@ -7,7 +7,7 @@ import XCTest
 /// never reaches the network. A guest signs in from the origin Ladle presents by default.
 @MainActor
 final class LiveGuestTests: XCTestCase {
-    func testAGuestConnectsReadsAndSeesTheServersPush() async throws {
+    func testAGuestConnectsAndReadsAPageOfARoom() async throws {
         guard let text = ProcessInfo.processInfo.environment["APRON_LIVE_GUEST_URL"], let url = URL(string: text) else {
             throw XCTSkip("APRON_LIVE_GUEST_URL is unset; this test runs only against a live server")
         }
@@ -18,7 +18,7 @@ final class LiveGuestTests: XCTestCase {
         session.start()
         try await waitFor("the greeting", timeout: .seconds(20)) { session.status == .signedOut }
         let server = try XCTUnwrap(session.server)
-        print("live guest: apron \(server.apron), warning \(server.versionWarning ?? "none"), push \(server.push.map { String(describing: $0) } ?? "none")")
+        print("live guest: apron \(server.apron), warning \(server.versionWarning ?? "none")")
         XCTAssertNil(server.versionWarning)
 
         guard case .signedIn = try await session.signIn(.guest(name: nil)) else { return XCTFail("the guest sign-in failed") }
