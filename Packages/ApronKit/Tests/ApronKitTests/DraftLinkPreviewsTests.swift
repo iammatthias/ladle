@@ -141,7 +141,8 @@ final class DraftLinkPreviewsTests: XCTestCase {
         let previews = DraftLinkPreviews(fetch: api.fetch, sites: ["test.example": site])
         await previews.prefetch("https://test.example/gone https://test.example/broken")
         await previews.prefetch("https://test.example/gone https://test.example/broken")
-        XCTAssertEqual(api.calls, ["https://api.test/gone", "https://api.test/broken", "https://api.test/broken"])
+        // One prefetch asks for its links together, so their order is the scheduler's.
+        XCTAssertEqual(api.calls.sorted(), ["https://api.test/broken", "https://api.test/broken", "https://api.test/gone"])
         XCTAssertEqual(previews.embeds(in: "https://test.example/gone"), [link("https://test.example/gone", OpenGraph(title: "From the URL"))])
     }
 
