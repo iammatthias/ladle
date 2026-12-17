@@ -46,12 +46,14 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await eventually("away") { session.queuesWhileAway }
     }
 
-    /// Reconnects on a new socket, signs back in, and returns it with the frames sent after the
-    /// sign-in's own two.
-    private func comeBack(joined: JSONValue = [["room_id": "general", "log_id": "100", "title": "General"]]) async throws -> FakeTransport {
+    /// Reconnects on a new socket and signs back in, `meanwhile` arriving before the sign-in's
+    /// result, as a catch-up brings what changed before the outbox goes.
+    private func comeBack(meanwhile: [JSONValue] = []) async throws -> FakeTransport {
+        let joined: JSONValue = [["room_id": "general", "log_id": "100", "title": "General"]]
         let next = queueTransport(capabilities: capabilities)
         clock.release()
         let opening = await sent(next, count: 2)
+        for frame in meanwhile { await next.deliver(frame) }
         let auth = try JSONValue(parsing: opening[0])["id"]!.stringValue!
         let list = try JSONValue(parsing: opening[1])["id"]!.stringValue!
         await next.deliver(["id": .string(auth), "result": ["you": ["user_id": "ada", "name": "Ada"]]])
@@ -158,16 +160,24 @@ final class OfflineQueueTests: ScriptedSessionCase {
 
     func testTheQueueSurvivesARelaunchAndGoesAsTheSameRequests() async throws {
         await goAway()
+        let mine = try XCTUnwrap(session.store.message(LogID("201")!))
+        let theirs = try XCTUnwrap(session.store.message(LogID("200")!))
         session.post("kept", in: "general", replyTo: LogID("200"), mentions: ["bo"])
         try await session.toggleReaction("🎉", on: LogID("200")!)
         try await session.setPause(.untilChanged)
+        try await session.edit(MessageEdit(mine), text: "mine, *edited*", mentions: ["bo"])
+        try await session.delete(theirs)
+        try await session.join("lobby")
+        try await session.leave("random")
+        try await session.setMute("general", .at(now.addingTimeInterval(3600.25)))
         let queued = session.outbox
         await session.stop()
 
         makeQueueSession()
         XCTAssertEqual(session.outbox, queued, "read back from the file as it was")
         let json = try JSONValue(parsing: Data(contentsOf: directory.appending(path: "Outbox/00000000-0000-0000-0000-000000000009.json")))
-        XCTAssertEqual(json["actions"]?.arrayValue?.compactMap { $0["kind"]?.stringValue }, ["message", "reactions", "mute"])
+        XCTAssertEqual(json["actions"]?.arrayValue?.compactMap { $0["kind"]?.stringValue },
+                       ["message", "mute", "edit", "delete", "join", "leave", "mute"], "the delete took the reaction set waiting on its message")
         XCTAssertNil(json["actions"]?.arrayValue?.first?["token"], "no secret in it")
 
         let next = queueTransport(capabilities: capabilities)
@@ -202,9 +212,8 @@ final class OfflineQueueTests: ScriptedSessionCase {
         try await session.join("closed")
         try await session.toggleReaction("🎉", on: LogID("200")!)
 
-        let next = try await comeBack()
-        await next.deliver(message("201", from: "ada", "", deleted: true).merging(logID: "203"))
-        await eventually("deleted") { session.store.message(LogID("201")!)?.isTombstone == true }
+        let next = try await comeBack(meanwhile: [message("201", from: "ada", "", deleted: true).merging(logID: "203")])
+        XCTAssertEqual(session.store.message(LogID("201")!)?.isTombstone, true)
         let join = await frames(after: 2, on: next, expecting: 1)[0]
         XCTAssertEqual(join["method"], "room_join", "the edit of a deleted message never goes")
         await next.deliver(["id": join["id"]!, "error": ["code": -32001, "message": "That room is invite only"]])
@@ -218,6 +227,29 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(session.queuedRoomActions("closed").count, 1, "the failure shows where it happened")
         session.discard(session.outbox[0].id)
         XCTAssertEqual(session.outbox.count, 1)
+    }
+
+    func testARoomCreatedAwayWaitsAndIsMadeAtTheNextSignInButAPrivateOneNeedsTheConnection() async throws {
+        await goAway()
+        let made = try await session.createRoom(title: "Plans", description: "  ")
+        XCTAssertNil(made, "no room yet to open")
+        XCTAssertEqual(session.queuedRooms.map { session.words(for: $0) }, ["Creates room Plans once reconnected"])
+        _ = try await session.createRoom(title: "Deploy", parentRoomID: "general")
+        XCTAssertEqual(session.queuedRoomActions("general").map { session.words(for: $0) }, ["Creates thread Deploy once reconnected"])
+        do {
+            _ = try await session.createRoom(title: "Secret", isPrivate: true)
+            XCTFail("a private room is checked once made, which needs the connection")
+        } catch {}
+
+        let next = try await comeBack()
+        let first = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([first]), [#"room_set title="Plans""#], "a blank description is left out")
+        await answer(first, on: next, ["room_id": "plans"])
+        let second = await frames(after: 3, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([second]), [#"room_set parent_room_id="general" title="Deploy""#])
+        await answer(second, on: next, ["room_id": "deploy"])
+        await eventually("made") { session.outbox.isEmpty }
+        XCTAssertEqual(session.queueSent, 2)
     }
 }
 

@@ -13,8 +13,9 @@ public struct QueuedMessage: Hashable, Sendable {
 
 /// Something you did that waits for the server: sent now when signed in with nothing ahead of
 /// it, else on the next sign-in as the same user, in the order you did it (apron-web #338, #350).
-/// It keeps its request `id` across retries, reconnects and relaunches, so a server that
-/// deduplicates does it once (§1.2).
+/// It keeps its `requestID` across reconnects and relaunches, so a server that deduplicates does
+/// it once (§1.2); Retry after a refusal asks again under a new one, as apron-web does, since a
+/// server may answer a repeated id from what it remembers.
 public struct QueuedAction: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         case message(QueuedMessage)
@@ -28,6 +29,9 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
         case leave(String)
         /// A room's mute, or with no room your pause (§4.5); a nil end lifts it.
         case mute(String?, MuteEnd?)
+        /// A new room, or a thread of `parent` (§4.2.4), not private: one asked for as private is
+        /// checked once made, which needs the connection.
+        case createRoom(title: String, description: String?, parent: String?)
     }
 
     public enum State: Hashable, Sendable {
@@ -39,7 +43,10 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
         case sent(LogID)
     }
 
+    /// The row's identity, which stays as it is retried.
     public let id: String
+    /// The request `id` it goes under (§1.2).
+    public internal(set) var requestID: String
     public internal(set) var kind: Kind
     /// Who did it; it goes only as that user.
     public internal(set) var userID: String?
@@ -62,6 +69,7 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
         case .reactions(_, let roomID, _): roomID
         case .join(let roomID), .leave(let roomID): roomID
         case .mute(let roomID, _): roomID
+        case .createRoom(_, _, let parent): parent
         }
     }
 
@@ -131,7 +139,8 @@ public struct OutboxFile: Sendable {
 extension QueuedAction {
     /// The action as `OutboxFile` keeps it, or nil when it is not kept.
     var kept: JSONValue? {
-        var fields: [String: JSONValue] = ["id": .string(id), "queued_at": .number(String(Int(queuedAt.timeIntervalSince1970 * 1000)))]
+        var fields: [String: JSONValue] = ["id": .string(id), "request_id": .string(requestID),
+                                           "queued_at": .number(String(queuedAt.timeIntervalSince1970))]
         fields["user_id"] = userID.map(JSONValue.string)
         switch state {
         case .sending: break
@@ -166,20 +175,25 @@ extension QueuedAction {
         case .leave(let roomID):
             fields["kind"] = "leave"
             fields["room_id"] = .string(roomID)
+        case .createRoom(let title, let description, let parent):
+            fields["kind"] = "create_room"
+            fields["title"] = .string(title)
+            fields["description"] = description.map(JSONValue.string)
+            fields["parent_room_id"] = parent.map(JSONValue.string)
         case .mute(let roomID, let end):
             fields["kind"] = "mute"
             fields["room_id"] = roomID.map(JSONValue.string)
             switch end {
             case nil: fields["until"] = false
             case .untilChanged?: fields["until"] = true
-            case .at(let date)?: fields["until"] = .number(String(Int(date.timeIntervalSince1970 * 1000)))
+            case .at(let date)?: fields["until"] = .number(String(date.timeIntervalSince1970))
             }
         }
         return .object(fields)
     }
 
     init?(kept json: JSONValue) {
-        guard let id = json["id"]?.stringValue, let millis = json["queued_at"]?.doubleValue else { return nil }
+        guard let id = json["id"]?.stringValue, let queuedAt = json["queued_at"]?.doubleValue else { return nil }
         let roomID = json["room_id"]?.stringValue
         let snapshot: MessageSnapshot? = if let value = json["snapshot"], case .snapshot(let message, _) = MessageFrame(params: value) { message } else { nil }
         switch json["kind"]?.stringValue {
@@ -203,10 +217,13 @@ extension QueuedAction {
         case "leave":
             guard let roomID else { return nil }
             kind = .leave(roomID)
+        case "create_room":
+            guard let title = json["title"]?.stringValue else { return nil }
+            kind = .createRoom(title: title, description: json["description"]?.stringValue, parent: json["parent_room_id"]?.stringValue)
         case "mute":
             let end: MuteEnd? = switch json["until"] {
             case .bool(true): .untilChanged
-            case .number(let text): Double(text).map { .at(Date(timeIntervalSince1970: $0 / 1000)) }
+            case .number(let text): Double(text).map { .at(Date(timeIntervalSince1970: $0)) }
             default: nil
             }
             kind = .mute(roomID, end)
@@ -214,8 +231,9 @@ extension QueuedAction {
             return nil
         }
         self.id = id
+        requestID = json["request_id"]?.stringValue ?? id
         userID = json["user_id"]?.stringValue
-        queuedAt = Date(timeIntervalSince1970: millis / 1000)
+        self.queuedAt = Date(timeIntervalSince1970: queuedAt)
         state = json["failed"]?.stringValue.map(State.failed) ?? .sending
         sentParams = json["sent_params"]
     }
@@ -261,8 +279,13 @@ extension ServerSession {
         enqueue(.message(QueuedMessage(roomID: roomID, text: text, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)))
     }
 
+    /// Asks again for a refused action, as a new request.
     public func retry(_ id: String) {
         guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        if outbox[index].isFailed {
+            outbox[index].requestID = "q-" + environment.makeRequestID()
+            outbox[index].sentParams = nil
+        }
         outbox[index].state = .sending
         Task { await drainOutbox() }
     }
@@ -281,14 +304,19 @@ extension ServerSession {
         outbox.filter { $0.target == messageID }
     }
 
-    /// The joins, leaves and mutes waiting for a room, oldest first.
+    /// The joins, leaves, mutes and new threads waiting for a room, oldest first.
     public func queuedRoomActions(_ roomID: String) -> [QueuedAction] {
         outbox.filter { action in
             switch action.kind {
-            case .join(roomID), .leave(roomID), .mute(roomID?, _): true
+            case .join(roomID), .leave(roomID), .mute(roomID?, _), .createRoom(_, _, roomID?): true
             default: false
             }
         }
+    }
+
+    /// The new rooms waiting to be made, which the rooms list shows under Rooms.
+    public var queuedRooms: [QueuedAction] {
+        outbox.filter { if case .createRoom(_, _, nil) = $0.kind { true } else { false } }
     }
 
     /// Your pause or resume waiting to go, if any.
@@ -321,6 +349,8 @@ extension ServerSession {
         case .leave: ("Leaving…", "Leaves", "Not left.")
         case .mute(nil, let end): ("Saving…", end == nil ? "Resumes" : "Pauses", "Not changed.")
         case .mute(_, let end): ("Saving…", end == nil ? "Unmutes" : "Mutes", "Not changed.")
+        case .createRoom(let title, _, let parent):
+            ("Creating \(title)…", "Creates \(parent == nil ? "room" : "thread") \(title)", "\(title) not created.")
         }
         switch action.state {
         case .failed(let reason): return "\(refused) \(reason)"
@@ -375,6 +405,8 @@ extension ServerSession {
             outbox.removeAll { $0.isMergeable && $0.target == snapshot.messageID }
         case .mute(let roomID, _):
             outbox.removeAll { $0.isMergeable && { if case .mute(roomID, _) = $0.kind { true } else { false } }($0) }
+        case .createRoom:
+            break
         case .join(let roomID), .leave(let roomID):
             let opposite: QueuedAction.Kind = if case .join = kind { .leave(roomID) } else { .join(roomID) }
             if let index = outbox.lastIndex(where: { $0.isMergeable && $0.kind == opposite }) {
@@ -384,8 +416,8 @@ extension ServerSession {
         case .message:
             break
         }
-        outbox.append(QueuedAction(id: "q-" + environment.makeRequestID(), kind: kind, userID: you?.userID,
-                                   queuedAt: environment.now(), state: .sending))
+        let id = "q-" + environment.makeRequestID()
+        outbox.append(QueuedAction(id: id, requestID: id, kind: kind, userID: you?.userID, queuedAt: environment.now(), state: .sending))
         Task { await drainOutbox() }
     }
 
@@ -438,7 +470,7 @@ extension ServerSession {
         switch action.kind {
         case .message(let message):
             let logged = try await send(message.text, in: message.roomID, replyTo: message.replyTo, mentions: message.mentions,
-                                        links: message.links, attachments: message.attachments, id: action.id)
+                                        links: message.links, attachments: message.attachments, id: action.requestID)
             // The server logged nothing (§3.5.1): there is no message to hand the row to.
             if let logged {
                 mark(action.id, .sent(logged))
@@ -460,7 +492,10 @@ extension ServerSession {
             if !joinedRoomIDs.contains(roomID), store.room(roomID) != nil { return done(went: false) }
         case .mute(_, let end):
             if let end, !end.isActive(at: environment.now()) { return done(went: false) }
+        case .createRoom:
+            arrivals.creating += 1
         }
+        defer { if case .createRoom = action.kind { arrivals.creating -= 1 } }
         let (method, params) = action.sentParams.map { (Self.method(of: action.kind), $0) } ?? request(for: action.kind)
         if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
         // An edit shows as saved until its echo arrives, as a save sent at once does.
@@ -468,7 +503,8 @@ extension ServerSession {
             pendingEdits[snapshot.messageID] = PendingEdit(base: stored.logID, shown: snapshot)
         }
         do {
-            _ = try await request(method, params, id: action.id)
+            let result = try await request(method, params, id: action.requestID)
+            if case .createRoom = action.kind, let roomID = OpaqueID.validated(result["room_id"]) { arrivals.mine(roomID) }
         } catch {
             if case .edit(let snapshot, _) = action.kind, pendingEdits[snapshot.messageID]?.shown == snapshot { pendingEdits[snapshot.messageID] = nil }
             throw error
@@ -484,6 +520,7 @@ extension ServerSession {
         case .join: "room_join"
         case .leave: "room_leave"
         case .mute: "status"
+        case .createRoom: "room_set"
         }
     }
 
@@ -497,6 +534,9 @@ extension ServerSession {
         case .delete(let snapshot): ["message_id": snapshot.messageID.json, "room_id": .string(snapshot.roomID), "deleted": true]
         case .reactions(let messageID, _, let emojis): ["message_id": messageID.json, "emojis": .array(emojis.map(JSONValue.string))]
         case .join(let roomID), .leave(let roomID): ["room_id": .string(roomID)]
+        case .createRoom(let title, let description, let parent):
+            .object(["title": .string(title)].merging(description.map { ["description": .string($0)] } ?? [:]) { $1 }
+                .merging(parent.map { ["parent_room_id": .string($0)] } ?? [:]) { $1 })
         case .mute(let roomID, let end):
             .object(["mute": end?.wire(now: environment.now()) ?? .bool(false)].merging(roomID.map { ["room_id": .string($0)] } ?? [:]) { $1 })
         }

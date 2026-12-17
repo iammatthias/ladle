@@ -102,7 +102,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
         XCTAssertEqual(rows(), ["pending-q-c3 /status is a word here (logged 400)"])
     }
 
-    func testARefusedMessageStaysNotSentThenRetriesUnderTheSameRow() async throws {
+    func testARefusedMessageStaysNotSentThenRetriesAsANewRequestUnderTheSameRow() async throws {
         session.post("hello", in: "general")
         _ = await sent(socket, count: 3)
         await socket.deliver(["id": "q-c3", "error": ["code": -32003, "message": "Too large"]])
@@ -111,9 +111,10 @@ final class OutboxHandoffTests: ScriptedSessionCase {
         XCTAssertEqual(session.timelineItems("general", lineBefore: nil).compactMap(\.storedMessage).count, 0)
 
         session.retry("q-c3")
-        _ = await sent(socket, count: 4)
-        XCTAssertEqual(rows(), ["pending-q-c3 hello (sending)"])
-        await socket.deliver(["id": "q-c3", "result": ["message_id": "400"]])
+        let retried = await sent(socket, count: 4)[3]
+        XCTAssertEqual(try JSONValue(parsing: retried)["id"], "q-c4", "a refused request is asked again as a new one (§1.2)")
+        XCTAssertEqual(rows(), ["pending-q-c3 hello (sending)"], "under the same row")
+        await socket.deliver(["id": "q-c4", "result": ["message_id": "400"]])
         await socket.deliver(echo("400", "hello"))
         await installed("400")
         XCTAssertEqual(rows(), ["pending-q-c3 hello (logged 400)"])

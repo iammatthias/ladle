@@ -343,7 +343,7 @@ struct ReactionBar: View {
                 .accessibilityAddTraits(mine ? .isSelected : [])
                 .accessibilityHint(mine ? "Removes your reaction" : "Adds your reaction")
             }
-            if session.server?.has("reactions") == true, session.mayWrite {
+            if session.offers("reactions"), session.mayWrite {
                 Button(action: onAdd) {
                     chip(mine: false, unmade: false) { Image(systemName: "face.smiling").imageScale(.small) }
                 }

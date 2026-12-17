@@ -1737,7 +1737,15 @@ public final class ServerSession {
     /// private, or a thread of a private room, is checked once its record arrives: one the server
     /// made visible to others throws, and stays joined to leave. Returns its `room_id`.
     @discardableResult
+    /// Away, or behind what waits, one that needs no privacy check joins the outbox, and this
+    /// returns nil; one that does needs the connection.
     public func createRoom(title: String, description: String = "", parentRoomID: String? = nil, isPrivate: Bool = false) async throws -> String? {
+        if queuesNow, !(parentRoomID.map(self.isPrivate) ?? isPrivate) {
+            guard offers("rooms") else { throw Failure.unsupported(capability: "rooms") }
+            let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+            enqueue(.createRoom(title: title, description: trimmed.isEmpty ? nil : trimmed, parent: parentRoomID))
+            return nil
+        }
         var params: [String: JSONValue] = ["title": .string(title)]
         let description = description.trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { params["description"] = .string(description) }

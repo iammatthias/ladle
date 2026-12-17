@@ -114,13 +114,21 @@ struct RoomListView: View {
                         .accessibilityLabel(session.startingWords)
                 } else {
                     rooms(session.publicRoomTree, folded: roomsFolded)
+                    // New rooms asked for while away, until they are made.
+                    ForEach(session.queuedRooms) { action in
+                        QueuedActionLine(session: session, action: action)
+                            .padding(.horizontal, Tokens.Space.s3)
+                            .listRowInsets(EdgeInsets(top: 1, leading: Tokens.Space.s2, bottom: 1, trailing: Tokens.Space.s2))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
                 }
             } header: {
                 SectionFoldHead(title: "Rooms", folded: $roomsFolded, canFold: !isReordering) {
                     if isReordering {
                         Button("Done") { withAnimation { reordering = .inactive } }
                             .apText(.ui, .semibold).foregroundStyle(Palette.accent).touchTarget()
-                    } else if session.status == .signedIn, session.server?.has("rooms") == true {
+                    } else if session.acts, session.offers("rooms") {
                         Menu {
                             if session.mayCreateRooms {
                                 Button("New Room", systemImage: "plus") {
@@ -128,7 +136,9 @@ struct RoomListView: View {
                                     naming = NewRoom(parent: nil)
                                 }
                             }
-                            Button("Browse Rooms", systemImage: "magnifyingglass") { browsing = true }
+                            if session.status == .signedIn {
+                                Button("Browse Rooms", systemImage: "magnifyingglass") { browsing = true }
+                            }
                             Button("Reorder Rooms", systemImage: "arrow.up.arrow.down") { withAnimation { reordering = .active } }
                         } label: {
                             Image(systemName: "plus").foregroundStyle(Palette.inkMuted).touchTarget()
@@ -466,7 +476,7 @@ struct RoomListView: View {
         MuteActions(session: session, roomID: roomID, perform: perform)
         if session.offers("rooms"), session.acts {
             if session.joinedRoomIDs.contains(roomID) {
-                if !isThread, session.status == .signedIn {
+                if !isThread {
                     Section {
                         Button("New Thread", systemImage: "bubble.left.and.text.bubble.right") { naming = NewRoom(parent: roomID) }
                             .disabled(!session.mayWrite)

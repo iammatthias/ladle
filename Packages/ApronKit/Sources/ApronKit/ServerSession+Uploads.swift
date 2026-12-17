@@ -77,7 +77,8 @@ extension ServerSession {
     /// The write URL was single-use, so a retry posts the file again in a message of its own.
     private func notSent(_ attachment: Attachment, in roomID: String, _ error: any Error) {
         let reason = (error as? LocalizedError)?.errorDescription ?? "The upload failed."
-        outbox.append(QueuedAction(id: "q-" + environment.makeRequestID(),
+        let id = "q-" + environment.makeRequestID()
+        outbox.append(QueuedAction(id: id, requestID: id,
                                    kind: .message(QueuedMessage(roomID: roomID, text: "", replyTo: nil, mentions: [], attachments: [attachment])),
                                    userID: you?.userID, queuedAt: environment.now(), state: .failed(reason)))
     }

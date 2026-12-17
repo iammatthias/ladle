@@ -226,7 +226,7 @@ extension ServerSession {
                           came: wentAway.map { mark in
                               timeline(roomID).count { message in (mark.after.map { message.messageID > $0 } ?? true) && !isYou(message.from.userID) }
                           } ?? 0,
-                          sent: queueSent - (wentAway?.sentBefore ?? queueSent), queueBusy: outbox.contains { $0.state == .sending })
+                          sent: queueSent - (wentAway?.sentBefore ?? 0), queueBusy: outbox.contains { $0.state == .sending })
     }
 
     /// Not signed in, with an account to sign back in as: a way back, a wait between attempts,

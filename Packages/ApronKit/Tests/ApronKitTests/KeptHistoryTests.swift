@@ -285,14 +285,15 @@ final class KeptHistorySessionTests: XCTestCase {
         for session in sessions { await session.stop() }
     }
 
-    private func session(_ record: ServerRecord, settings: HistorySettings = HistorySettings(), files: (any HistoryFiles)? = nil) -> ServerSession {
+    private func session(_ record: ServerRecord, settings: HistorySettings = HistorySettings(), files: (any HistoryFiles)? = nil,
+                         outbox: OutboxFile? = nil) -> ServerSession {
         let counter = Mutex(0)
         let transports = transports
         let environment = ServerSession.Environment(
             makeTransport: { _ in transports.next() }, sleep: { try await Task.sleep(for: $0) }, jitter: { 1 },
             makeRequestID: { counter.withLock { $0 += 1; return "c\($0)" } }, makeState: { "s" }, agent: "ladle-ios/test", pageSize: 3)
         let session = ServerSession(record: record, tokens: tokens, keeping: HistoryKeeping(files: files ?? self.files, settings: settings),
-                                    environment: environment)
+                                    outboxFile: outbox, environment: environment)
         sessions.append(session)
         return session
     }
@@ -374,6 +375,52 @@ final class KeptHistorySessionTests: XCTestCase {
                                                       "last_log_id": "1000", "more": false, "latest_log_id": "1061", "history_log_id": "950"]])
         try await older.value
         XCTAssertEqual(second.timeline("general").first?.messageID, LogID("998"))
+    }
+
+    /// Launched with no connection, before any server has greeted this launch: what you do queues
+    /// as the account that signs back in, and goes once it does (apron-web #350).
+    func testLaunchedOfflineWhatYouDoQueuesAndGoesAtTheFirstSignIn() async throws {
+        let first = try await keptSession()
+        await first.stop()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let socket = FakeTransport()
+        transports.queued.withLock { $0 = [socket] }
+        let second = session(first.record, outbox: OutboxFile(directory: directory, id: record.id))
+        second.start()
+        await eventually("restored") { second.timeline("general").count == 50 }
+        XCTAssertNil(second.server)
+        XCTAssertTrue(second.acts && second.offers("reactions"), "the reaction chip and the menus are offered")
+
+        try await second.toggleReaction("👍", on: LogID("1060")!)
+        second.post("from the tunnel", in: "general")
+        XCTAssertEqual(second.outbox.map { second.words(for: $0) }, ["Reacts once reconnected", "Sends once reconnected"])
+        let silent = await socket.sentLog.count
+        XCTAssertEqual(silent, 0)
+
+        await socket.deliver(["method": "server", "params": ["apron": 11, "auth": ["token"], "capabilities": ["history", "rooms", "reactions"]]])
+        // The catch-up and the outbox go side by side: each request is answered by its method.
+        var methods: [String] = []
+        var index = 0
+        while !methods.contains("message") {
+            defer { index += 1 }
+            let request = try JSONValue(parsing: await frame(socket, index))
+            let method = request["method"]?.stringValue ?? "?"
+            methods.append(method)
+            let result: JSONValue = switch method {
+            case "auth": ["you": ["user_id": "ada", "name": "Ada"]]
+            case "room_list" where request["params"]?["filter"] == "joined": ["joined": [["room_id": "general", "log_id": "900", "latest_log_id": "1060"]]]
+            case "room_list": ["not_joined": []]
+            case "history": ["messages": [], "more": false, "latest_log_id": "1060", "history_log_id": "950"]
+            case "message": ["message_id": "1070"]
+            default: [:]
+            }
+            if method == "reactions" { XCTAssertEqual(request["params"]?["emojis"], ["👍"]) }
+            await socket.deliver(["id": request["id"]!, "result": result])
+        }
+        XCTAssertEqual(methods.filter { $0 == "reactions" || $0 == "message" }, ["reactions", "message"], "in the order you did them")
+        await eventually("sent") { second.queueSent == 2 }
+        XCTAssertEqual(second.paneLoadingInput("general").sent, 2, "Back online counts what went though nothing was signed in this launch")
     }
 
     func testSearchFindsWhatTheDeviceKeepsBeyondWhatTheRoomShows() async throws {
