@@ -57,6 +57,9 @@ final class ConnectFormTests: XCTestCase {
         form.accept("two words")
         XCTAssertEqual(form.token, "two words", "anything else lands as typed")
         XCTAssertFalse(form.canSubmit(pendingEmail: nil))
+        form.token = "https://link.apron.chat/#token=Hk41&state=q8Rz"
+        XCTAssertNil(form.receivedToken, "a credential without server is no link (§A.4), so its token is never taken bare")
+        XCTAssertFalse(form.canSubmit(pendingEmail: nil))
     }
 
     func testTheSignInFollowsTheMethod() {
@@ -99,7 +102,7 @@ final class ConnectFormTests: XCTestCase {
     }
 
     func testAddingAnotherAccountStartsFromTheSavedServersAddressNameAndOrigin() {
-        let form = ConnectForm(record: nil, mayWrite: false, prefill: nil, like: saved)
+        var form = ConnectForm(record: nil, mayWrite: false, prefill: nil, like: saved)
         XCTAssertNil(form.record, "a new record is saved, not the sibling")
         XCTAssertEqual([form.address, form.label, form.origin], ["wss://home.example/ws", "Home", "https://web.apron.chat"])
         XCTAssertEqual(form.method, .token, "the sibling's method is not assumed")

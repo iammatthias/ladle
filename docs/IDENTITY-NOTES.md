@@ -59,7 +59,9 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   addition, is remembered by its `state` in `proposals.json` beside `servers.json`, 8 at most,
   for an hour, before it is sent. A sign-in link with that `state` continues it only when its
   `server` is the address the proposal went to (§4.11.2, `LinkRoute.proposal`), and is dropped
-  otherwise (`LinkRoute.dropped`); any other sign-in link for a saved server opens
+  otherwise (`LinkRoute.dropped`). The Connect sheet runs a pasted or scanned link through the
+  same rule (`SessionStore.linkUse`), keeping the link the Token field's token came from, and
+  sends its token only to the server the link names. Any other sign-in link for a saved server opens
   `SignInLinkPrompt`'s dialog (`App/SignInLinkDialog.swift`: Sign In, and Add It where an account
   is signed in there), and presents its token as `token`.
 - A token goes only to the address it came from (§3.2.1): a saved record whose address changes

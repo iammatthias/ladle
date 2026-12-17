@@ -142,8 +142,7 @@ struct ConnectView: View {
             }
             .fullScreenCover(isPresented: $scanning) {
                 QRScanner { text in
-                    guard let fill = SignInFill(text, signingInTo: record?.url) else { return false }
-                    form.apply(fill)
+                    guard form.scan(text) else { return false }
                     scanning = false
                     return true
                 }
@@ -401,9 +400,10 @@ struct ConnectView: View {
         passkeyOffer = nil
         Task {
             defer { working = false }
+            let record = form.saved(at: url)
             let session: ServerSession
             do {
-                session = try await store.save(form.saved(at: url))
+                session = try await store.save(record)
             } catch {
                 self.error = "Couldn’t delete the sign-in saved for the old address, so the server wasn’t changed. Try again."
                 return
@@ -423,25 +423,10 @@ struct ConnectView: View {
                     try await session.usePasskey(action, name: action == .register ? form.displayName : nil, with: PlatformPasskeys())
                     return finish(session)
                 }
-                guard let signIn = form.signIn(pendingEmail: session.pendingEmail) else { return }
-                // A pasted link with this device's own `state` continues that proposal, only from
-                // the server it went to (§4.11.2).
-                if case .token = signIn, let link = form.pastedLink {
-                    switch LinkRoute(link, records: store.records, proposal: store.proposals.find(link.state, now: Date())) {
-                    case .proposal(let proposal, let token) where proposal.kind == .signIn && proposal.server == session.record.id:
-                        try await session.signIn(link: token, proposal: proposal)
-                        return finish(session)
-                    case .dropped(let words):
-                        error = words
-                        return
-                    default:
-                        break
-                    }
-                }
-                switch try await session.signIn(signIn) {
+                switch try await store.signIn(form, on: session) {
                 case .signedIn: finish(session)
                 case .authorize(let authorization): try await authorize(authorization, on: session)
-                case .codeSent: break
+                case .codeSent, nil: break
                 }
             } catch PasskeyPageRoute.needed(let authorization) {
                 do { try await authorize(authorization, on: session) } catch AuthorizationError.declined {} catch { self.error = errorText(error) }

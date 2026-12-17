@@ -52,6 +52,12 @@ public struct ConnectForm: Sendable {
     public var accountName = ""
     /// The token a scan, paste or link filled in, while the field still holds it.
     public private(set) var receivedToken: String?
+    /// The sign-in link a scan or paste filled `receivedToken` from: its `server` and `state`
+    /// decide where the token may go (§4.11.2).
+    private var receivedLink: ApronLink?
+    /// The record a submit saved while adding a server, which the next submit saves again (the
+    /// code after Send Code goes on the session that proposed), while its address and origin stay.
+    private var added: ServerRecord?
     /// A sign-in link for a server other than the saved one.
     public private(set) var otherServer: URL?
 
@@ -152,32 +158,63 @@ public struct ConnectForm: Sendable {
         }
     }
 
-    /// A sign-in link pasted into the token or code field, whose `state` says whether it answers
-    /// this device's own proposal (§4.11.2).
-    public var pastedLink: ApronLink? {
-        let text = method == .token ? token : code
-        guard text.contains("token=") else { return nil }
-        return ApronLink(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    /// A sign-in link whose token the submit would send: the one a scan or paste filled the
+    /// token field from, while the field still holds its token, or one pasted in the code field.
+    public enum PastedLink: Hashable, Sendable {
+        case link(ApronLink)
+        /// Code-field text with a `token=` that is no link Ladle reads, such as one without
+        /// `server`, which would otherwise go to the server as a code.
+        case unreadable
+    }
+
+    /// The link the submit would send the token of, with `pendingEmail` the address a code was
+    /// sent to; nil when it sends no link's token.
+    public func pastedLink(pendingEmail: String?) -> PastedLink? {
+        switch method {
+        case .token:
+            guard let receivedLink, receivedToken == token else { return nil }
+            return .link(receivedLink)
+        case .email:
+            guard pendingEmail != nil, code.contains("token=") else { return nil }
+            return ApronLink(code.trimmingCharacters(in: .whitespacesAndNewlines)).map(PastedLink.link) ?? .unreadable
+        case .passkey, .external, .guest:
+            return nil
+        }
     }
 
     /// Pasted or typed text: a sign-in fills in, anything else lands in the token field as typed.
     public mutating func accept(_ text: String) {
-        guard let fill = SignInFill(text, signingInTo: record?.url) else {
-            if token != text { token = text }
-            return
-        }
-        apply(fill)
+        if !take(text), token != text { token = text }
     }
 
-    /// A link that opened Ladle, which may name a server with no token.
+    /// A scanned QR code: a sign-in fills in; false for anything else, which the scanner skips.
+    public mutating func scan(_ text: String) -> Bool { take(text) }
+
+    /// Fills in a scanned or pasted sign-in, keeping the link it came in.
+    private mutating func take(_ text: String) -> Bool {
+        guard let fill = SignInFill(text, signingInTo: record?.url) else { return false }
+        apply(fill)
+        receivedLink = ApronLink(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        return true
+    }
+
+    /// A link that opened Ladle, which may name a server with no token. Its token stays bound to
+    /// the server it names, whatever the address is edited to.
     public mutating func accept(_ payload: TokenPayload) {
         if let server = payload.server, record == nil { address = server.absoluteString }
-        if !payload.token.isEmpty { apply(.token(payload.token)) }
+        guard !payload.token.isEmpty else { return }
+        apply(.token(payload.token))
+        receivedLink = payload.server.map { server in
+            var link = ApronLink(server: server)
+            link.token = payload.token
+            return link
+        }
     }
 
     /// A scanned or pasted sign-in.
-    public mutating func apply(_ fill: SignInFill) {
+    private mutating func apply(_ fill: SignInFill) {
         otherServer = nil
+        receivedLink = nil
         switch fill {
         case .serverAndToken(let server, let token):
             address = server.absoluteString
@@ -207,7 +244,7 @@ public struct ConnectForm: Sendable {
             return SignIn.isSignUpInvite(payload.token) ? .signUp(invite: payload.token, name: accountName) : .token(payload.token)
         case .email:
             if pendingEmail == nil { return .emailProposal(address: email.trimmingCharacters(in: .whitespaces)) }
-            if let payload = TokenPayload(parsing: code), code.contains("token=") { return .token(payload.token) }
+            if code.contains("token=") { return TokenPayload(parsing: code).map { .token($0.token) } }
             return .emailCode(code.trimmingCharacters(in: .whitespaces))
         case .guest:
             return .guest(name: nil)
@@ -215,14 +252,77 @@ public struct ConnectForm: Sendable {
     }
 
     /// The server to save: the saved record, or a new one, at `url` with the name and origin
-    /// given, each defaulting from the address when left empty.
-    public func saved(at url: URL) -> ServerRecord {
-        var saved = record ?? ServerRecord(url: url)
-        saved.url = url
+    /// given, each defaulting from the address when left empty. Adding, a second submit at the
+    /// same address and origin saves the first one's record again, so its session takes the code
+    /// its proposal asked for (§4.11.2); a new address or origin is a new record.
+    public mutating func saved(at url: URL) -> ServerRecord {
         let name = label.trimmingCharacters(in: .whitespaces)
         let trimmedOrigin = origin.trimmingCharacters(in: .whitespaces)
+        let origin = trimmedOrigin.isEmpty ? ServerRecord.defaultOrigin(for: url) : trimmedOrigin
+        var saved = record ?? added.flatMap { $0.url == url && $0.origin == origin ? $0 : nil } ?? ServerRecord(url: url)
+        saved.url = url
         saved.label = name.isEmpty ? ServerRecord.defaultLabel(for: url) : name
-        saved.origin = trimmedOrigin.isEmpty ? ServerRecord.defaultOrigin(for: url) : trimmedOrigin
+        saved.origin = origin
+        if record == nil { added = saved }
         return saved
+    }
+}
+
+/// What the Connect sheet does with a sign-in link (`SessionStore.linkUse`).
+public enum LinkUse: Hashable, Sendable {
+    /// Continues this device's own proposal on the session signing in.
+    case proposal(Proposal, token: String)
+    /// Presents the link's token as a bearer token.
+    case present
+    /// Sends nothing, for the reason given.
+    case refused(String)
+}
+
+/// Why the Connect sheet didn't use a sign-in link it was given, in the words it shows.
+public struct SignInLinkRefused: Error, Hashable, Sendable {
+    public let message: String
+
+    static let unreadable = "Ladle can’t read this sign-in link, so it didn’t use it. Type the code from the email instead."
+    static let addition = "Ladle didn’t use this link here: it adds a way of signing in to an account. Open it where that account is signed in."
+}
+
+extension SessionStore {
+    /// The Connect sheet's sign-in on `session`, for every method but a passkey, which is a
+    /// ceremony (`ServerSession.usePasskey`). Nil when the form has nothing to send.
+    /// A sign-in link's token goes first through `linkUse`.
+    public func signIn(_ form: ConnectForm, on session: ServerSession) async throws -> SignInOutcome? {
+        switch form.pastedLink(pendingEmail: session.pendingEmail) {
+        case nil:
+            break
+        case .unreadable:
+            throw SignInLinkRefused(message: SignInLinkRefused.unreadable)
+        case .link(let link):
+            switch linkUse(link, on: session.record) {
+            case .proposal(let proposal, let token): return try await session.signIn(link: token, proposal: proposal)
+            case .present: break
+            case .refused(let words): throw SignInLinkRefused(message: words)
+            }
+        }
+        guard let signIn = form.signIn(pendingEmail: session.pendingEmail) else { return nil }
+        return try await session.signIn(signIn)
+    }
+
+    /// What signing in to `record` does with a sign-in link the user gave the Connect sheet: its
+    /// token goes only to the server the link names (§3.2.1), and a link with the `state` of this
+    /// device's proposal continues it, only from the server proposed to (§4.11.2). Any other
+    /// link's token is presented as a bearer token, the user having submitted it.
+    public func linkUse(_ link: ApronLink, on record: ServerRecord, now: Date = Date()) -> LinkUse {
+        guard let server = link.server, link.token != nil else { return .refused(SignInLinkRefused.unreadable) }
+        guard server == record.url else {
+            return .refused("Ladle didn’t use this sign-in link: it is for \(ServerRecord.defaultLabel(for: server)), not \(ServerRecord.defaultLabel(for: record.url)).")
+        }
+        switch LinkRoute(link, records: records, proposal: proposals.find(link.state, now: now)) {
+        case .proposal(let proposal, let token):
+            return proposal.kind == .signIn ? .proposal(proposal, token: token) : .refused(SignInLinkRefused.addition)
+        case .dropped(let words):
+            return .refused(words)
+        case .signIn, .chooseAccount, .addServer, .place, nil:
+            return .present
+        }
     }
 }

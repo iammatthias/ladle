@@ -23,6 +23,8 @@ public func errorText(_ error: any Error) -> String {
         return error.message
     case let error as AuthorizationError:
         return error.message
+    case let error as SignInLinkRefused:
+        return error.message
     default:
         return error.localizedDescription
     }
