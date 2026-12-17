@@ -68,6 +68,28 @@ final class ComposerCommandsIntegrationTests: XCTestCase {
         try await waitFor("others see it") { admin.users.user(adaID)?["name"]?.stringValue == "Ada L" }
     }
 
+    /// aprond lists `kick` (`ext:command_list`), so once the list is known `/kick` is the server's command.
+    func testAListedKickGoesToTheServersCommand() async throws {
+        let server = try await Aprond.start()
+        servers.append(server)
+        let admin = try await connected(server)
+        try await admin.signIn(.token(server.adminToken))
+        let ada = try await account(server, "ada@example.com")
+        let adaID = try XCTUnwrap(ada.you?.userID)
+        let created = try await admin.createRoom(title: "Ops")
+        let roomID = try XCTUnwrap(created)
+        try await run("/invite @\(adaID)", as: admin, in: roomID)
+        try await waitFor("ada added") { ada.joinedRoomIDs.contains(roomID) }
+
+        await admin.loadCommands(in: roomID)
+        try await waitFor("the list") { admin.commands?.listed == true }
+        XCTAssertTrue(admin.commands?.commands.contains { $0.name == "kick" } == true)
+        let field = DraftField(text: "/kick @\(adaID)", mentions: [adaID: adaID])
+        XCTAssertEqual(admin.action(for: field, withFiles: false), .command("/kick @\(adaID)"))
+        try await admin.submit(ComposerDraft(field: field), in: roomID)
+        try await waitFor("ada removed by the server's /kick") { !ada.joinedRoomIDs.contains(roomID) }
+    }
+
     func testARefusedCommandLeavesTheServersReasonAndGivesTheDraftBack() async throws {
         let server = try await Aprond.start()
         servers.append(server)

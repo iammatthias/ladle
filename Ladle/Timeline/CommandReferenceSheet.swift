@@ -22,7 +22,7 @@ struct CommandReferenceSheet: View {
                 }
                 ForEach(session.commandReference.sections, id: \.heading) { section in
                     Section {
-                        ForEach(section.entries, id: \.command.name) { entry in row(entry).listRowBackground(Palette.raised) }
+                        ForEach(section.entries, id: \.command.usage) { entry in row(entry).listRowBackground(Palette.raised) }
                     } header: {
                         Text(section.heading).formHeader()
                     }

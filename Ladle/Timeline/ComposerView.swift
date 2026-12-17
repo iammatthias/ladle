@@ -345,6 +345,9 @@ struct ComposerView: View {
 
     private var textField: some View {
         TextField(placeholder, text: $draft.field.text, selection: $selection, axis: .vertical)
+            // Names are case-sensitive: a capital the keyboard adds would make another command (apron-web #298).
+            .textInputAutocapitalization(isCommand ? .never : .sentences)
+            .autocorrectionDisabled(isCommand)
             .apText(isCommand ? .ui : .field, mono: isCommand)
             .foregroundStyle(Palette.ink)
             .lineLimit(1 ... 8)
@@ -717,7 +720,7 @@ struct ComposerView: View {
     }
 
     private var typingEmoji: Bool {
-        if case .emoji = draft.field.query { return true }
+        if case .emoji = draft.field.argumentQuery { return true }
         return false
     }
 
@@ -780,7 +783,7 @@ struct ComposerView: View {
     private func send() {
         if session.composerWait(withFiles: !draft.files.isEmpty) != nil { return onHeld() }
         guard canSend else { return }
-        if session.opensReference(draft.field.text) {
+        if isCommand, session.opensReference(draft.field.text) {
             // `/help` alone opens the reference in place of the server's notice, and asks for the list anew.
             draft.field.text = ""
             showsReference = true
@@ -921,7 +924,8 @@ struct CommandSuggestions: View {
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.command.name) { index, row in
+                    // By usage: a list read from `/help` can name one command twice, with two hints.
+                    ForEach(Array(rows.enumerated()), id: \.element.command.usage) { index, row in
                         Button { list.pick(index) } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: Tokens.Space.s2) {
