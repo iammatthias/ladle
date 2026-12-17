@@ -26,7 +26,7 @@ enum Screen: String, CaseIterable {
     case commandForms = "command-forms", commandCard = "command-card", commandReference = "command-reference"
     case linkCards = "link-cards", composerLinkPreviews = "composer-link-previews", sentLinkPreview = "sent-link-preview", roomMention = "room-mention", selectText = "select-text"
     case reminder, reminderCustom = "reminder-custom"
-    case markdown, mediaGate = "media-gate", mediaGateLoaded = "media-gate-loaded", mediaGateBlocked = "media-gate-blocked"
+    case markdown, documentMarkdown = "document-markdown", documentText = "document-text", mediaGate = "media-gate", mediaGateLoaded = "media-gate-loaded", mediaGateBlocked = "media-gate-blocked"
     case you, profileCard = "profile-card", profileCardOffline = "profile-card-offline", serverPane = "server-pane", serverPaneDemo = "server-pane-demo", mentionChip = "mention-chip"
     case draftKept = "draft-kept", typing, ipadTyping = "ipad-typing", rolePicker = "role-picker", roleChip = "role-chip"
     case muted, paused, notificationsPaused = "notifications-paused", limited, outbox
@@ -465,6 +465,24 @@ enum Renderer {
             AnyView(ReminderDateSheet(date: .constant(Date(timeIntervalSince1970: 1_793_440_800)), set: {}, cancel: {}))
         case .markdown:
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.markdownRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
+        case .documentMarkdown:
+            AnyView(DocumentViewer(name: "RELEASE.md", file: shotFile("RELEASE.md", """
+            # Release 0.2
+
+            Shipping **Friday**. Ask @Sam in #general, or see [the wiki](https://home.example/wiki).
+
+            ## Checklist
+            1. Version bump
+            2. Origin check
+
+            > The backoff starts over when the app returns.
+            """), kind: .markdown))
+        case .documentText:
+            AnyView(DocumentViewer(name: "aprond.txt", file: shotFile("aprond.txt", """
+            2026-12-17T09:10:00Z INFO listening on 127.0.0.1:8080, origins https://home.example https://web.apron.chat
+            2026-12-17T09:10:02Z INFO ada signed in with a passkey from https://home.example
+            2026-12-17T09:11:40Z WARN typing updates limited to 10 per minute for guest_7
+            """), kind: .text))
         case .mediaGate:
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.elsewhereRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
         case .mediaGateLoaded:
@@ -1195,4 +1213,12 @@ struct PhoneShot: View {
                 path = [.server(server)]
             }
     }
+}
+
+/// A file in the temporary folder for a viewer to read.
+@MainActor
+private func shotFile(_ name: String, _ text: String) -> URL {
+    let url = URL.temporaryDirectory.appending(path: name)
+    try? Data(text.utf8).write(to: url)
+    return url
 }

@@ -169,14 +169,15 @@ struct FileGlyph: View {
     }
 }
 
-/// A file without a preview: its name and type. A tap downloads it into Quick Look, which
-/// previews what iOS can and offers Share and Save for the rest. A file on another origin opens
-/// in the browser instead.
+/// A file without a preview: its name and type. A tap downloads it into the document viewer for
+/// Markdown and plain text (`TextDocument`), else into Quick Look, which previews what iOS can and
+/// offers Share and Save for the rest. A file on another origin opens in the browser instead.
 struct FileCard: View {
     let name: String
     let url: URL?
     let loadable: Bool
     @State private var preview: URL?
+    @State private var document: URL?
     @State private var loading = false
     @State private var failed = false
 
@@ -202,6 +203,9 @@ struct FileCard: View {
             Button { open(url) } label: { card }
                 .buttonStyle(.plain)
                 .quickLookPreview($preview)
+                .fullScreenCover(isPresented: Binding { document != nil } set: { if !$0 { document = nil } }) {
+                    if let document, let kind = TextDocument.kind(of: name) { DocumentViewer(name: name, file: document, kind: kind) }
+                }
                 .accessibilityHint("Opens a preview")
         } else if let url {
             Link(destination: url) { card }.buttonStyle(.plain)
@@ -216,7 +220,12 @@ struct FileCard: View {
         failed = false
         Task {
             defer { loading = false }
-            do { preview = try await MediaLoader.shared.file(url, named: name) } catch { failed = true }
+            do {
+                let file = try await MediaLoader.shared.file(url, named: name)
+                if TextDocument.kind(of: name) != nil { document = file } else { preview = file }
+            } catch {
+                failed = true
+            }
         }
     }
 
