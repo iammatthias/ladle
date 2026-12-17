@@ -1,6 +1,6 @@
 # Ladle
 
-Ladle is a native iOS client for the Apron chat protocol v10. Swift 6, SwiftUI, Apple frameworks
+Ladle is a native iOS client for the Apron chat protocol v11. Swift 6, SwiftUI, Apple frameworks
 only. Several servers and several accounts per server: each account is its own `ServerRecord`
 with its own session, token and files, so no store is keyed by a server's URL.
 
@@ -69,10 +69,14 @@ brings a new feature.
 
 ## Design review
 
-The iOS Simulator does not run on this Mac (CoreSimulator 1171.7 is older than Xcode 27.1's
-1174.9). Never restart CoreSimulator's services or kill its processes. Review screens with
-`./build.sh shots <out>` instead: `LadleShots` is a debug-only Mac Catalyst target that renders
-every screen from `PreviewFixtures`.
+Review screens with `./build.sh shots <out>`: `LadleShots` is a debug-only Mac Catalyst target
+that renders every screen from `PreviewFixtures`. Never restart CoreSimulator's services or kill
+its processes.
+
+The simulator runs. Standard iPhones need the iOS 27.3 runtime ("Ladle iPhone" is an iPhone 17 on
+it); the installed iOS 27.1 and 27.2 runtimes run only the iPhone Duo.
+`DEST='platform=iOS Simulator,id=<udid>' ./build.sh smoke <dir>` runs `LadleLiveSmoke` against the
+public demo. Run it on "Ladle iPhone" and an iPhone Duo before a release.
 
 - Renderer-only knobs (`fixedTypeSize`, `shotPins`, `heldPaneLoading`, `scenePhase = .inactive`,
   `canScan`, `startMethod`) are never set by the app.
@@ -95,16 +99,15 @@ The research behind these rules, with Apple doc links and what still needs a dev
 - The associated domains are the owner's private server names. They live in the gitignored
   `Config/Domains.xcconfig`. Never commit it, a token, or the owner's personal identifiers. The
   team ID and bundle ID are fine.
-- Leave `LADLE_PUSH` empty until the App ID has Push Notifications and a relay runs
-  (`docs/PUSH.md`). With it set and no capability, automatic signing fails.
+- Ladle shows no notifications and registers no push, by the owner's choice; don't add the Push
+  Notifications capability.
 
 ## Build
 
-- The deployment target is iOS 27.1 because that is the newest installed SDK. Bump it to 27.2 in
-  `project.yml` once Xcode ships that SDK. `Package.swift`'s iOS 27.0 is a floor for
+- The deployment target is iOS 27.1. Xcode ships the iOS 27.3 SDK; the target stays 27.1 by the
+  owner's choice. `Package.swift`'s iOS 27.0 is a floor for
   `LadleShots`, not the app's target.
-- `./build.sh test` needs the "Ladle iPhone" simulator, which does not run here. The package gate
-  below needs none.
+- `./build.sh test` needs the "Ladle iPhone" simulator. The package gate below needs none.
 - Integration tests skip when `aprond` is missing (default
   `../apron-server-rust/target/release/aprond`, or `APROND`). Set `APRON_REQUIRE_SERVER=1`
   before you count them as run.
