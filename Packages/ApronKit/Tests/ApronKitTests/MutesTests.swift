@@ -56,11 +56,11 @@ class ScriptedSessionCase: XCTestCase {
     }
 
     /// Signs in as Ada, a member of general and of its thread ideas.
-    func signIn(_ transport: FakeTransport) async throws {
+    func signIn(_ transport: FakeTransport, token: String = "t1") async throws {
         await eventually("signed out") { session.status == .signedOut }
         let signIn = Task { try await session.signIn(.guest(name: nil)) }
         _ = await sent(transport, count: 2)
-        await transport.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "t1"]])
+        await transport.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": .string(token)]])
         await transport.deliver(["id": "c2", "result": ["joined": [
             ["room_id": "general", "log_id": "100", "title": "General", "latest_log_id": "100", "history_log_id": "100"],
             ["room_id": "ideas", "log_id": "101", "title": "Ideas", "parent_room_id": "general", "latest_log_id": "101", "history_log_id": "101"],

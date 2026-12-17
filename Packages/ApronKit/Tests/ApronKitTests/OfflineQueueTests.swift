@@ -8,6 +8,10 @@ import XCTest
 final class OfflineQueueTests: ScriptedSessionCase {
     private var socket: FakeTransport!
     private var directory: URL!
+    /// The launch's token store; a relaunch starts with none, signed out.
+    private var tokens = InMemoryTokenStore()
+    /// The bearer token this account signs in with, distinct enough to search a file for.
+    private let secret = "tok-5c1e9a7f3b2d"
     private let capabilities = ["history", "edit", "rooms", "reactions", "status", "activity"]
 
     override func setUp() async throws {
@@ -15,7 +19,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         makeQueueSession()
         socket = queueTransport(capabilities: capabilities)
         session.start()
-        try await signIn(socket)
+        try await signIn(socket, token: secret)
         await socket.deliver(message("200", from: "bo", "hello"))
         await socket.deliver(message("201", from: "ada", "mine"))
         await socket.deliver(["method": "reactions", "params": ["message_id": "200", "log_id": "202", "room_id": "general",
@@ -40,7 +44,8 @@ final class OfflineQueueTests: ScriptedSessionCase {
     private func makeQueueSession(requestTimeout: Duration = Connection.defaultRequestTimeout) {
         let file = OutboxFile(directory: directory, id: UUID(uuidString: "00000000-0000-0000-0000-000000000009")!)
         makeSession { $0.requestTimeout = requestTimeout }
-        session = ServerSession(record: session.record, tokens: InMemoryTokenStore(), outboxFile: file, environment: session.environment)
+        tokens = InMemoryTokenStore()
+        session = ServerSession(record: session.record, tokens: tokens, outboxFile: file, environment: session.environment)
     }
 
     private var outboxURL: URL { directory.appending(path: "Outbox/00000000-0000-0000-0000-000000000009.json") }
@@ -232,6 +237,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         session.outbox[2].requestID = "q-retried"  // as Retry leaves a refused action
         let queued = session.outbox
         await session.stop()
+        XCTAssertEqual(try tokens.token(for: session.record.id), secret, "the account's token is the one searched for")
 
         makeQueueSession()
         XCTAssertEqual(session.outbox, queued, "read back from the file as it was")
@@ -239,16 +245,32 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(json["actions"]?.arrayValue?.compactMap { $0["kind"]?.stringValue },
                        ["message", "mute", "edit", "delete", "join", "leave", "mute", "reactions", "create_room", "create_room"],
                        "the delete took the reaction set waiting on its message")
-        XCTAssertNil(json["actions"]?.arrayValue?.first?["token"], "no secret in it")
+        let bytes = try String(decoding: Data(contentsOf: outboxURL), as: UTF8.self)
+        XCTAssertFalse(bytes.contains(secret), "no token anywhere in the file")
         XCTAssertEqual(session.outbox[2].requestID, "q-retried", "a retried action keeps its new request id")
 
         let next = queueTransport(capabilities: capabilities)
         session.start()
-        try await signIn(next)
-        let frame = await frames(after: 2, on: next, expecting: 1)[0]
-        XCTAssertEqual(frame["id"]?.stringValue, queued[0].id)
-        XCTAssertEqual(frame["params"]?["reply_to"], ["message_id": "200"])
-        XCTAssertEqual(frame["params"]?["body"]?["text"], "kept")
+        try await signIn(next, token: secret)
+        var sent: [JSONValue] = []
+        for _ in queued {
+            let frame = await frames(after: 2 + sent.count, on: next, expecting: 1)[0]
+            sent.append(frame)
+            let result: JSONValue = switch frame["method"]?.stringValue {
+            case "message" where frame["params"]?["message_id"] == nil: ["message_id": "300"]
+            case "room_set": ["room_id": .string("made-\(sent.count)")]
+            default: [:]
+            }
+            await answer(frame, on: next, result)
+        }
+        XCTAssertEqual(sent.compactMap { $0["id"]?.stringValue }, queued.map(\.requestID), "each restored action goes, in order, as its request")
+        XCTAssertEqual(sent.map { $0["method"]?.stringValue ?? "?" },
+                       ["message", "status", "message", "message", "room_join", "room_leave", "status", "reactions", "room_set", "room_set"])
+        XCTAssertEqual(sent[0]["params"]?["reply_to"], ["message_id": "200"])
+        XCTAssertEqual(sent[0]["params"]?["body"]?["text"], "kept")
+        await eventually("drained") { session.outbox.allSatisfy { $0.sentID != nil } }
+        XCTAssertEqual(session.outbox.map(\.sentID), [LogID("300")], "only the sent message's row is left, handing over")
+        XCTAssertEqual(session.queueSent, queued.count)
     }
 
     func testAQueuedMessageGoesAsTheMessageItWasWrittenAsWhateverTheServerOffersLater() async throws {
