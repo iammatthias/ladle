@@ -6,8 +6,8 @@ import Foundation
 public enum TimelineItem: Identifiable, Sendable {
     /// `continues` is true when the previous row is the same author within five minutes.
     /// `pending` is the outbox item behind the row: a message still sending or not sent, whose
-    /// snapshot is then the device's own reading of it (`QueuedAction.snapshot`), or a sent one
-    /// whose row the logged message took over. Either way the row's id is the outbox item's, so
+    /// snapshot is then the device's own reading of it (`QueuedAction.snapshot`), or a sent or
+    /// echoed one whose row the logged message took over. Either way the row's id is the outbox item's, so
     /// the row stays one view from Send until the room leaves the screen.
     case message(MessageSnapshot, continues: Bool, pending: QueuedAction?)
     case day(Date)
@@ -168,7 +168,7 @@ extension ServerSession {
         }
         let queued = outbox.filter { $0.message?.roomID == roomID }
         // A sent message's row is the outbox item's, keyed by its `message_id`, until the room leaves the screen.
-        let handoffs = Dictionary(queued.compactMap { item in item.sentID.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
+        let handoffs = Dictionary(queued.compactMap { item in item.shownID.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
         func continues(_ message: MessageSnapshot) -> Bool {
             previous.map { $0.from.userID == message.from.userID && message.date.timeIntervalSince($0.date) < 300 } ?? false
         }
@@ -187,7 +187,7 @@ extension ServerSession {
         closeRun()
         // Queued messages the server has not shown yet, as this device reads them, last.
         let sender = you ?? UserObject(["user_id": .string(queued.first?.userID ?? "you")])
-        for item in queued where item.sentID.map({ store.message($0) == nil }) ?? true {
+        for item in queued where item.shownID.map({ store.message($0) == nil }) ?? true {
             guard let sender, let message = item.snapshot(from: sender) else { continue }
             push(day: startOfDay(message.date))
             items.append(.message(message, continues: continues(message), pending: item))

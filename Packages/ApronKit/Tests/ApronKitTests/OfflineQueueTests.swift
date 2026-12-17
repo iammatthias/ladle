@@ -34,6 +34,8 @@ final class OfflineQueueTests: ScriptedSessionCase {
         session = ServerSession(record: session.record, tokens: InMemoryTokenStore(), outboxFile: file, environment: session.environment)
     }
 
+    private var outboxURL: URL { directory.appending(path: "Outbox/00000000-0000-0000-0000-000000000009.json") }
+
     private func message(_ id: String, from userID: String, _ text: String, deleted: Bool = false) -> JSONValue {
         var params: [String: JSONValue] = ["message_id": .string(id), "log_id": .string(id), "room_id": "general",
                                            "from": ["user_id": .string(userID), "name": .string(userID)], "body": ["text": .string(text)]]
@@ -234,6 +236,26 @@ final class OfflineQueueTests: ScriptedSessionCase {
         let plain = try await comeBack()
         let again = await frames(after: 2, on: plain, expecting: 1)[0]
         XCTAssertEqual(again, second, "the same request again, not the text read anew without `command` (§1.2)")
+    }
+
+    func testTheSameWordsFromAnotherDeviceNeverStandInForTheResult() async throws {
+        let before = await socket.sentLog.count
+        session.post("on my way", in: "general")
+        let frame = await frames(after: before, on: socket, expecting: 1)[0]
+        XCTAssertEqual(frame["method"], "message")
+        await socket.deliver(message("500", from: "ada", "on my way"))
+        await eventually("the other device's message") { session.store.message(LogID("500")!) != nil }
+        XCTAssertEqual(session.outbox.map(\.state), [.sending], "only the request's own result says it went")
+        let kept = try String(decoding: Data(contentsOf: outboxURL), as: UTF8.self)
+        XCTAssertTrue(kept.contains(frame["id"]!.stringValue!), "still kept on disk until the result")
+
+        await socket.dropFromServer()
+        await eventually("away") { session.status != .signedIn }
+        let next = try await comeBack()
+        let again = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(again, frame, "it goes again as the same request (§1.2)")
+        await answer(again, on: next, ["message_id": "501"])
+        await eventually("sent") { session.outbox.map(\.state) == [.sent(LogID("501")!)] }
     }
 
     func testAnActionThatWentOnceGoesAgainUnchangedAfterADrop() async throws {

@@ -16,15 +16,16 @@ final class OutboxHandoffTests: ScriptedSessionCase {
         session.show("general", true)
     }
 
-    /// Each message row of general as "<item id> <text>", with its outbox state: sending, not
-    /// sent, sent (the server logged it, its snapshot still to come), or logged (the row shows the
-    /// stored message under the queued one's identity).
+    /// Each message row of general as "<item id> <text>", with its outbox state: sending, echoed
+    /// (the row shows a message read as its echo, the result still to come), not sent, sent (the
+    /// server logged it, its snapshot still to come), or logged (the row shows the stored message
+    /// under the queued one's identity).
     private func rows() -> [String] {
         session.timelineItems("general", lineBefore: nil).compactMap { item in
             guard case .message(let message, _, let pending) = item else { return nil }
             let state: String
             switch pending?.state {
-            case .sending?: state = " (sending)"
+            case .sending?: state = pending?.echoID == message.messageID ? " (echoed \(message.messageID.text), sending)" : " (sending)"
             case .failed(let reason)?: state = " (not sent: \(reason))"
             case .sent(let id)?: state = id == message.messageID ? " (logged \(id.text))" : " (sent, awaiting \(id.text))"
             case nil: state = ""
@@ -51,7 +52,8 @@ final class OutboxHandoffTests: ScriptedSessionCase {
 
         await socket.deliver(echo("400", "hello"))
         await installed("400")
-        XCTAssertEqual(rows(), ["pending-q-c3 hello (logged 400)"], "one row, the logged message under the queued row's id")
+        XCTAssertEqual(rows(), ["pending-q-c3 hello (echoed 400, sending)"], "one row, the logged message under the queued row's id")
+        XCTAssertEqual(session.outbox.map(\.state), [.sending], "a reading until the result says so")
 
         await socket.deliver(["id": "q-c3", "result": ["message_id": "400"]])
         await eventually("result applied") { session.inFlight == nil }
@@ -94,12 +96,12 @@ final class OutboxHandoffTests: ScriptedSessionCase {
     }
 
     func testAMessageStartingWithASlashReadsAsSentAndItsEchoIsKnown() async throws {
-        session.post("//status is a word here", in: "general")
+        _ = try await session.submit(ComposerDraft(field: DraftField(text: "//status is a word here")), in: "general")
         _ = await sent(socket, count: 3)
-        XCTAssertEqual(rows(), ["pending-q-c3 /status is a word here (sending)"], "the first slash goes, as send drops it (§4.1)")
+        XCTAssertEqual(rows(), ["pending-q-c3 /status is a word here (sending)"], "the first slash goes, as the composer reads it (§4.1)")
         await socket.deliver(echo("400", "/status is a word here"))
         await installed("400")
-        XCTAssertEqual(rows(), ["pending-q-c3 /status is a word here (logged 400)"])
+        XCTAssertEqual(rows(), ["pending-q-c3 /status is a word here (echoed 400, sending)"])
     }
 
     func testARefusedMessageStaysNotSentThenRetriesAsANewRequestUnderTheSameRow() async throws {

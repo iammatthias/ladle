@@ -41,7 +41,7 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
         case sending
         /// Refused, with the reason; it waits for Retry or Discard.
         case failed(String)
-        /// A message logged under this `message_id`: the result named it, or its echo was recognized.
+        /// A message logged under this `message_id`, as its request's result named it.
         case sent(LogID)
     }
 
@@ -57,6 +57,9 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
     /// The params as the request first went, sent again unchanged under `id`: the same `id` with
     /// other params is refused (§1.2). Nil until it went.
     var sentParams: JSONValue?
+    /// A message of yours read as this one's echo before its result (`adoptEcho`). The row shows
+    /// it, but only the result marks the message sent, so a reading never drops it from the file.
+    var echoID: LogID?
 
     /// The message it sends, for a message.
     public var message: QueuedMessage? {
@@ -89,6 +92,9 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
         if case .sent(let id) = state { return id }
         return nil
     }
+
+    /// The logged message whose row this one hands over to: the result's, else its echo's.
+    var shownID: LogID? { sentID ?? echoID }
 
     var isFailed: Bool {
         if case .failed = state { return true }
@@ -564,15 +570,16 @@ extension ServerSession {
     }
 
     /// A live creation from you that reads as the message in flight (same room, text and reply)
-    /// is its echo, and names its `message_id` before the result does. The frame carries no
-    /// request id (§3.5.3), so this is a reading, not a fact: the result corrects it if it names
-    /// another id, as when another device of yours posts the same words at the same moment.
+    /// is its echo, and its row shows that message before the result names it. The frame carries
+    /// no request id (§3.5.3), so this is a reading, not a fact: another device of yours may have
+    /// posted the same words. It changes only what the row shows; the result alone marks the
+    /// message sent, and corrects the row if it names another id.
     func adoptEcho(_ messages: [MessageSnapshot]) {
         guard let inFlight, let index = outbox.firstIndex(where: { $0.id == inFlight }), outbox[index].state == .sending,
               let item = outbox[index].message else { return }
         for message in messages where message.logID == message.messageID && isYou(message.from.userID)
             && message.roomID == item.roomID && message.plainText == item.text && message.replyTo == item.replyTo {
-            outbox[index].state = .sent(message.messageID)
+            outbox[index].echoID = message.messageID
         }
     }
 
