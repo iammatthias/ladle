@@ -17,8 +17,8 @@ final class PasskeysTests: XCTestCase {
         }
     }
 
-    /// The RP ID vectors of apron-web's `webauthn.test.ts` (#183), with a native app's missing
-    /// RP ID read as the server's host.
+    /// The RP ID vectors of apron-web's `webauthn.test.ts` (#183), with a missing RP ID refused
+    /// (§4.10), where the web takes its page's host.
     func testTheRelyingPartyMustBeTheServersHostOrADomainItIsUnder() throws {
         let user: JSONValue = ["id": "dXNlcg", "name": "ada", "displayName": "Ada"]
         XCTAssertNil(refusal(["challenge": "AAEC", "rp": ["id": "apron.chat"], "user": user], .register, server: "wss://server.apron.chat/"))
@@ -29,11 +29,33 @@ final class PasskeysTests: XCTestCase {
                        "This server (evil.example) asked for a passkey for apron.chat, which is not its own.")
         XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "apron.chat"], .login, server: "wss://notapron.chat/"),
                        "This server (notapron.chat) asked for a passkey for apron.chat, which is not its own.")
-        XCTAssertEqual(try challenge(["challenge": "AAEC", "rp": ["id": "apron.chat"]], .login, server: "wss://server.apron.chat/").rpID,
-                       "server.apron.chat", "a login's RP ID is rpId alone; without it, the server's host")
+        XCTAssertEqual(refusal(["challenge": "AAEC", "rp": ["id": "apron.chat"]], .login, server: "wss://server.apron.chat/"),
+                       "This server (server.apron.chat) asked for a passkey for no domain, which is not its own.",
+                       "a login's RP ID is rpId alone, and options without one are refused (§4.10)")
+        XCTAssertEqual(refusal(["challenge": "AAEC", "rp": ["name": "Chat"], "user": user], .register, server: "wss://server.apron.chat/"),
+                       "This server (server.apron.chat) asked for a passkey for no domain, which is not its own.")
         XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "apron.chat"], .login, server: "not a url"),
                        "Passkeys need a server address with a host name.")
         XCTAssertEqual(refusal(["rpId": "apron.chat"], .login, server: "wss://server.apron.chat/"), "Invalid passkey options from server")
+    }
+
+    func testAParentDomainThatIsAPublicSuffixIsRefused() throws {
+        XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "ts.net"], .login, server: "wss://box.tail1234.ts.net/"),
+                       "This server (box.tail1234.ts.net) asked for a passkey for ts.net, which is not its own.")
+        XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "co.uk"], .login, server: "wss://chat.example.co.uk/"),
+                       "This server (chat.example.co.uk) asked for a passkey for co.uk, which is not its own.")
+        XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "example"], .login, server: "wss://chat.example/"),
+                       "This server (chat.example) asked for a passkey for example, which is not its own.", "a top-level domain")
+        XCTAssertEqual(try challenge(["challenge": "AAEC", "rpId": "example.co.uk"], .login, server: "wss://chat.example.co.uk/").rpID, "example.co.uk")
+        XCTAssertEqual(try challenge(["challenge": "AAEC", "rpId": "tail1234.ts.net"], .login, server: "wss://box.tail1234.ts.net/").rpID, "tail1234.ts.net")
+        XCTAssertEqual(try challenge(["challenge": "AAEC", "rpId": "github.io"], .login, server: "wss://github.io/").rpID, "github.io",
+                       "the server's own host is its RP ID whatever it is")
+        XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "0.1"], .login, server: "wss://10.0.0.1/"),
+                       "This server (10.0.0.1) asked for a passkey for 0.1, which is not its own.", "an IP address has no parent domain")
+        XCTAssertTrue(PublicSuffix.contains("github.io"))
+        XCTAssertTrue(PublicSuffix.contains("com.au"))
+        XCTAssertFalse(PublicSuffix.contains("apron.chat"))
+        XCTAssertFalse(PublicSuffix.contains("localhost"), "a loopback host, which WebAuthn takes as an RP ID")
     }
 
     func testRegistrationOptionsGiveTheUserHandleTheExclusionsAndTheChallenge() throws {

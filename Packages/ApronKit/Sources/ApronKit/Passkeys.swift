@@ -134,8 +134,8 @@ public struct PasskeyChallenge: Hashable, Sendable {
     public var userVerification: String
 
     /// Reads `result` and runs apron-web's `passkeyRpIdError`: the RP ID is `rp.id` when
-    /// registering and `rpId` when signing in, and the other field does not count. Without one,
-    /// the web takes its page's host; a native app has none, so this takes the server's host.
+    /// registering and `rpId` when signing in, and the other field does not count. Servers must
+    /// send it (§4.10); options without one are refused, never read as the server's host.
     public init(result: JSONValue, action: PasskeyAction, server: URL) throws {
         guard let challengeID = result["challenge_id"]?.stringValue, !challengeID.isEmpty,
               let publicKey = result["public_key"], publicKey.objectValue != nil,
@@ -143,10 +143,8 @@ public struct PasskeyChallenge: Hashable, Sendable {
         else { throw PasskeyError.invalidOptions }
         guard let host = server.host()?.lowercased(), !host.isEmpty else { throw PasskeyError.noHost }
         let requested = action == .register ? publicKey["rp"]?["id"]?.stringValue : publicKey["rpId"]?.stringValue
-        let rpID = (requested ?? host).lowercased()
-        guard !rpID.isEmpty, host == rpID || host.hasSuffix("." + rpID) else {
-            throw PasskeyError.foreignRelyingParty(host: host, rpID: rpID)
-        }
+        let rpID = (requested ?? "").lowercased()
+        guard Self.belongs(rpID, to: host) else { throw PasskeyError.foreignRelyingParty(host: host, rpID: rpID) }
         func ids(_ list: JSONValue?) -> [Data] {
             (list?.arrayValue ?? []).compactMap { $0["id"]?.stringValue.flatMap(Base64URL.decode) }
         }
@@ -167,6 +165,15 @@ public struct PasskeyChallenge: Hashable, Sendable {
         }
         excludedCredentials = ids(publicKey["excludeCredentials"])
         allowedCredentials = ids(publicKey["allowCredentials"])
+    }
+
+    /// §4.10: the RP ID is the server's host, or a domain the host is under that is not a public
+    /// suffix. An IP address has no domain above it.
+    static func belongs(_ rpID: String, to host: String) -> Bool {
+        guard !rpID.isEmpty else { return false }
+        if rpID == host { return true }
+        let isAddress = host.contains(":") || host.split(separator: ".").allSatisfy { $0.allSatisfy(\.isNumber) }
+        return !isAddress && host.hasSuffix("." + rpID) && !PublicSuffix.contains(rpID)
     }
 
     /// The checks before the system sheet opens, after the RP ID's: the app must be associated
@@ -192,6 +199,32 @@ extension String {
     fileprivate func trimmingSuffix(_ suffix: String) -> String {
         hasSuffix(suffix) ? String(dropLast(suffix.count)) : self
     }
+}
+
+/// Whether a domain is a public suffix, under which anyone can register a name, so a passkey
+/// for it would be one for every site there (§4.10). Apple has no public suffix API, and the
+/// full list is a large file that changes weekly; this is a rule plus the suffixes a chat server
+/// is likely to sit under. A top-level domain is one (`localhost` aside, which WebAuthn takes as
+/// an RP ID), as is a country's second level such as `co.uk`, and the listed hosting domains.
+public enum PublicSuffix {
+    public static func contains(_ domain: String) -> Bool {
+        let labels = domain.lowercased().split(separator: ".", omittingEmptySubsequences: false)
+        if labels.count == 1 { return labels[0] != "localhost" }
+        if labels.count == 2, labels[1].count == 2, countrySecondLevels.contains(String(labels[0])) { return true }
+        return hosting.contains(domain.lowercased())
+    }
+
+    /// The second levels countries register names under, such as `co.uk`, `com.au` and `ne.jp`.
+    static let countrySecondLevels: Set<String> = ["ac", "co", "com", "edu", "go", "gob", "gov", "gv", "ltd", "mil", "ne", "net", "nom", "or", "org", "plc", "sch"]
+
+    /// Hosting and tunnel domains from the Public Suffix List's private section that a server
+    /// may run under.
+    static let hosting: Set<String> = [
+        "amazonaws.com", "appspot.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "codeberg.page", "deno.dev",
+        "duckdns.org", "firebaseapp.com", "fly.dev", "github.io", "gitlab.io", "glitch.me", "herokuapp.com", "netlify.app",
+        "ngrok-free.app", "ngrok.app", "ngrok.io", "onrender.com", "pages.dev", "r2.dev", "railway.app", "repl.co",
+        "supabase.co", "surge.sh", "trycloudflare.com", "ts.net", "vercel.app", "web.app", "workers.dev",
+    ]
 }
 
 /// What the platform hands back, as raw bytes, and its WebAuthn JSON for the finish step.
