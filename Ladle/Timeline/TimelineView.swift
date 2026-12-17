@@ -22,6 +22,7 @@ struct TimelineView: View {
     @State private var copied = false
     @State private var descriptionOpen = false
     @State private var paneHeight: CGFloat = 0
+    @AppStorage("recentReactions") private var recentReactionsSaved = ""
     @State private var editingRoom = false
     /// An open edit, which sits beside the kept draft and is never kept, as apron-web's editor.
     @State private var editing: ComposerDraft?
@@ -443,7 +444,7 @@ struct TimelineView: View {
         .sheet(item: $reacting) { message in
             ReactionPicker(session: session, caption: session.reactCaption(for: message)) { emoji in
                 reacting = nil
-                perform("Reacting…") { try await session.toggleReaction(emoji, on: message.messageID) }
+                react(emoji, on: message)
             }
         }
         .modifier(MembersPresentation(session: session, roomID: roomID, showing: $showingMembers, compact: sizeClass == .compact) { id, name in
@@ -831,7 +832,7 @@ struct TimelineView: View {
                            mentionJoin: join,
                            reminderDue: reminding.reminder(on: message)?.due,
                            onClearReminder: { reminding.forget(message) },
-                           onReact: { emoji in perform("Reacting…") { try await session.toggleReaction(emoji, on: message.messageID) } },
+                           onReact: { emoji in react(emoji, on: message) },
                            onAddReaction: { reacting = message },
                            onTask: { task in perform("Saving…") { try await session.toggleTask(in: message, line: task.line, done: !task.done) } },
                            onJump: { target in
@@ -945,14 +946,34 @@ struct TimelineView: View {
         }
     }
 
+    /// The emoji you reacted with last, latest first (#248), kept on this device.
+    private var recentReactions: [String] {
+        recentReactionsSaved.split(separator: "\n").map(String.init)
+    }
+
+    private func reactedWith(_ emoji: String, on message: MessageSnapshot) -> Bool {
+        guard let you = session.you?.userID else { return false }
+        let key = ReactionEntry.key(emoji)
+        return session.store.reactions(on: message.messageID)?.contains { ReactionEntry.key($0.emoji) == key && $0.userIDs.contains(you) } ?? false
+    }
+
+    /// Toggles your reaction; one added becomes the first of the quick reactions.
+    private func react(_ emoji: String, on message: MessageSnapshot) {
+        if !reactedWith(emoji, on: message) {
+            recentReactionsSaved = QuickReactions.remember(emoji, in: recentReactions).joined(separator: "\n")
+        }
+        perform("Reacting…") { try await session.toggleReaction(emoji, on: message.messageID) }
+    }
+
     @ViewBuilder
     private func actions(for message: MessageSnapshot) -> some View {
         let menu = MessageMenu(message, in: session)
         Section {
             if menu.reacts {
                 ControlGroup {
-                    ForEach(ReactionPicker.quick.prefix(4), id: \.self) { emoji in
-                        Button(emoji) { perform("Reacting…") { try await session.toggleReaction(emoji, on: message.messageID) } }
+                    // The 3 you reacted with last (#248); one already yours shows on.
+                    ForEach(QuickReactions.shown(recentReactions), id: \.self) { emoji in
+                        Toggle(emoji, isOn: Binding(get: { reactedWith(emoji, on: message) }, set: { _ in react(emoji, on: message) }))
                     }
                     Button("More Reactions", systemImage: "face.smiling") { reacting = message }
                 }

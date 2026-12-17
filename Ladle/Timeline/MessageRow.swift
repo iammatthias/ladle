@@ -322,7 +322,7 @@ struct ReplyQuote: View {
     }
 }
 
-/// The web's ReactionBar: 26 pt chips, yours on accent-soft with an accent edge. Each chip takes
+/// The web's ReactionBar: chips as rounded boxes (#248), yours on accent-soft with an accent edge. Each chip takes
 /// a 44 pt target. A long press lists who reacted.
 struct ReactionBar: View {
     let session: ServerSession
@@ -367,8 +367,8 @@ struct ReactionBar: View {
             .foregroundStyle(mine ? Palette.ink : Palette.inkMuted)
             .padding(.horizontal, Tokens.Space.s2)
             .frame(height: Tokens.Size.chipH)
-            .background(mine ? Palette.accentSoft : Palette.raised, in: Capsule())
-            .overlay(Capsule().strokeBorder(mine ? Palette.accent : Palette.line))
+            .background(mine ? Palette.accentSoft : Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.md).strokeBorder(mine ? Palette.accent : Palette.line))
             .padding(.vertical, (Tokens.Size.touchTarget - Tokens.Size.chipH) / 2)
             .contentShape(Rectangle())
     }
