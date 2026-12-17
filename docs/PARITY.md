@@ -2,7 +2,7 @@
 
 This is the backlog of record for parity with apron-web. The rule is that every apron-web feature exists in Ladle. The iOS form may differ. Ladle may do more. Nothing is left out.
 
-The apron-web side is the fork at `forks/apron-web`, branch `homelab-3`: upstream `main` through #224, plus three fork features: hidden deleted messages, `og:video` cards, and the sign-in QR code. The design tokens are at 9e38a22. The Ladle side is `main` at the time of writing. The media gate and block markdown landed in 6273e57 and deac4e3.
+The apron-web side is `forks/apron-web` at `origin/main` through #379 (6ee2128), plus three fork features from `homelab-3`: hidden deleted messages, `og:video` cards, and the sign-in QR code. The design tokens are at 9e38a22 and do not yet carry #232, #273, #357, #358 or #362. The Ladle side is `main` at the time of writing, speaking Apron 11 (shazow/apron 3b8e66b).
 
 Each "has" was checked against Ladle's code, not its docs. `docs/UX.md` sections 3.10 to 3.12 describe the profile card, You and the server pane as built.
 
@@ -607,6 +607,114 @@ Each "has" was checked against Ladle's code, not its docs. `docs/UX.md` sections
 | Install app in Preferences | bh | N/A-iOS | | |
 | `/__preview` in-memory server | bh | has | `Kit/PreviewServer.swift`, `Kit/PreviewFixtures.swift` | Development only, for the LadleShots renderer. |
 | Link preview image and OpenGraph tags for the site | #142 | N/A-iOS | | A web page's own meta tags. |
+
+## 28. apron-web #225 to #379
+
+Rows for the apron-web PRs merged after #224 that no section above covers yet. A row moves into its section when its work lands.
+
+| Feature | apron-web | Status | Ladle | Note |
+|---|---|---|---|---|
+| Ask to add who a message mentions, and add members by @role, guests hidden | #227 | missing |  | Send asks to add mentioned non-members; Add People takes @role, Hide guests. Superseded on the web by #267's line and checkbox, so build #267's form |
+| Connect screen: read a server's greeting before offering its sign-in | #231 | missing |  | ConnectView reads the server frame on its own connection before offering sign-in ways; can't reach / no answer / not Apron named with Try Again; last way per server remembered. Unchecked whether Ladle's ConnectForm already probes |
+| Make mentions and link chips --control-sm tall, as a pick chip is | #232 | missing |  | Chips at --control-sm. Superseded by #273's --chip-inline; arrives with the tools/design/UPSTREAM move |
+| Open MenuButton menus in the top layer so the member list can't cover them | #234 | N/A-iOS |  | CSS stacking context fix for a popover under the member list; SwiftUI menus present above everything |
+| Test that switching servers keeps and resumes each server's session | #238 | N/A-iOS |  | apron-web e2e for per-server sessions; Ladle keeps one ServerRecord per account and tests it in Kit |
+| Name the server while connecting, and offer Change server when it doesn't answer | #239 | missing |  | The connecting pill names the server ("Connecting to host…", "Still trying to reach host…") with Change Server, which stops connecting and opens the server list |
+| Star a recent server to keep it, and forget one with × | #240 | missing |  | Star a recent server to keep it, × to forget. Ladle keeps every saved server (a superset), so the iOS form is pin-to-top plus swipe-to-delete |
+| Share a checklist's editing with who it mentions (ext:editors) | #242 | partial | `Kit/Editors.swift` | Mentioned people may save a checklist's text and the row says who saved it. Left out: the send-time prompt that offers the grant. |
+| Avatars on the kept view draw at once: media loads by the session's server frame | #244 | missing |  | The media gate reads the kept server frame, so ext.media avatars on another origin draw at relaunch before sign-in. Unchecked in Ladle's MediaGate |
+| Gentler corners, a + to add a reaction, quick reactions, and an icon toolbar | #248 | has | `Kit/QuickReactions.swift` | Quick reactions are your last three, and reaction chips are rounded boxes. |
+| Descriptions: written as in the composer, with formatting and Preview | #249 | missing |  | Room description written with the composer's chips, formatting and Preview. Adjacent to agy #299, which rebuilds the description editor; hand it to agy |
+| One message toolbar, moved into the hovered row; labels in wide panes, a ⋯ menu on desktop | #250 | N/A-iOS |  | One hover toolbar moved between rows (a DOM cost fix); iOS uses the context menu and swipe actions |
+| Toolbar follow-ups: ⋯ opens upward near the bottom, a type guard, no unused palette, toolbar probes, and the e2e flakes fixed | #252 | N/A-iOS |  | Hover toolbar follow-ups, ⋯ opens upward, e2e flakes |
+| Viewers: one pending Back for all, and Space scrolls documents | #253 | N/A-iOS |  | One pending browser Back across viewers. Space-scrolls-document belongs with agy's #251 viewer |
+| Terminal embeds: Close hides the screen and stops streaming, remembered across reloads | #254 | missing |  | Close on a terminal embed hides its screen and stops the live GET; Show reads it afresh; remembered |
+| Closed terminals: per account, deleted with local history, loaded on demand | #255 | missing |  | Closed terminals kept per account, forgotten with local history (with #254) |
+| Composer: Embed as attachment in the full composer | #256 | missing |  | A paste of 1 KB or more offers Attach as File, which moves it out of the draft as pasted.md |
+| Composer: offer Embed as attachment only where the server takes text | #257 | missing |  | Attach as File only where ext:media takes text/markdown, text/plain or octet-stream (with #256) |
+| Embed as attachment: review fixes, untyped .md uploads, and a flaky sign-in test | #258 | missing |  | #256 review fixes; a .md with no type uploads as text/markdown (with #256) |
+| Viewers close on a click beside the content; Embed as attachment in the compact composer | #259 | missing |  | Attach as File in the compact composer (with #256). Click-beside-to-close is N/A-iOS: viewers close by swipe |
+| DocViewer: the page at 125% wider than a phone | #260 | N/A-iOS |  | Desktop CSS zoom of the document page; iOS sizes by Dynamic Type. Adjacent to agy #251 |
+| DocViewer: Smaller and Larger text in the bar, remembered on this device | #261 | missing |  | Smaller and Larger Text in the document viewer, remembered. Adjacent to agy #251; hand it to agy |
+| Keyboard shortcuts: no gap between groups, and shorter labels | #262 | N/A-iOS |  | Layout of the web's shortcut sheet; iOS shows the system ⌘-hold overlay |
+| Coming back on a phone: passkey sign-in no longer leaves the room checking for good, and reconnects race a dead or hung socket | #264 | missing |  | After a guest's passkey sign-in on the same connection, list the threads again; reset backoff once signed in 30 s by the clock; a standby socket raced on resume. Ladle restarts the session on foreground, so check the guest-upgrade relist only |
+| Ask before leaving a thread you're the last one in | #265 | partial |  | Ask before leaving a thread you're the last one in. Ladle's rooms list already asks before every Leave (RoomListView confirmationDialog); the header and the last-one wording are unchecked |
+| Start thread: keep an empty description behind "Add description" | #266 | missing |  | New Thread keeps an empty description behind Add Description |
+| Mentions: offer people outside the room, and add them on send | #267 | missing |  | @ list offers non-members faded with "Not in room"; a line over the composer with Add to Room on Send, unticked in private rooms; unreachable chips greyed |
+| Reconnects: race a socket that is surely gone at once, check on a network switch, and fix two flaky e2e tests | #268 | partial |  | A socket silent four ping intervals is raced at once; a path-interface change (Wi-Fi to cellular) probes the socket. Ladle closes a socket silent two pings and restarts on NWPathMonitor, so check the interface-change probe |
+| Refine blockquote and callout styling with subtle borders | #269 | missing |  | Quotes as a 2 pt straight rule in the reply spine's colour; callouts as a 1 pt tinted outline |
+| One window of a browser connects to a server at a time, and Use here takes it back | #270 | N/A-iOS |  | A Web Lock so one browser window holds a server; Ladle is one process with one session per account |
+| Raise the message toolbar above the hovered row, off its words | #271 | N/A-iOS |  | Hover toolbar placement |
+| Composer: never disabled, only Send waits; unsent drafts kept on this device | #272 | has |  | Composer never disabled, only Send waits; drafts kept per room. Ladle has both (PARITY rows "Quiet reconnect" and Drafts per room, item 4) |
+| Make chips in text 23px, a pixel smaller, with a --chip-inline token | #273 | missing |  | --chip-inline 23 px chips. Arrives with the tools/design/UPSTREAM move |
+| Center labels and icons on their capitals in any font, as opt-in building blocks | #274 | N/A-iOS |  | CSS text-box trim to centre labels on their capitals; SwiftUI aligns by first baseline |
+| Accessibility, input-method and loading fixes from Modern Web Guidance | #276 | missing |  | IME composing guards on Return (search, people picker, rename); autocorrect and autocapitalize off on the server address, codes and search. Toolbar focusgroup is web-only |
+| DocViewer: the page's column 52rem, not 46rem | #277 | N/A-iOS |  | Desktop document column width. Adjacent to agy #251 |
+| Fit the composer to a small phone with its keyboard up | #279 | missing |  | The composer fits a small phone with the keyboard up; focusing scrolls to the caret. Needs a device to check (DESIGN-REVIEW) |
+| Fewer calls per key, less startup JS, and a link's tab no longer takes this window's server | #280 | N/A-iOS |  | Fewer JS calls per key; a link's new tab doesn't take the window's server lock |
+| messages.spec: fix the toolbar test's two flakes under load | #281 | N/A-iOS |  | e2e flake fix |
+| YouTube link previews carry the video's thumbnail, and Send waits a moment for previews | #282 | missing |  | YouTube previews carry the hqdefault thumbnail from the id; a YouTube link sent without a preview gets a card from the URL; Send waits up to 1.5 s for previews |
+| Send spins while a message waits for link previews; waits per room, and go when the page is hidden or left | #283 | missing |  | Send shows Sending… with a spinner after 300 ms while previews settle; waits per room (with #282) |
+| Notices: a dismissable ghost card in the text column | #284 | missing |  | Notices (~private replies, local errors, server notices) as a dashed card in the text column with × for the session. Unchecked in Ladle's notice rows |
+| Highlight links whose text doesn't simply show where they go | #286 | missing |  | A link whose text doesn't show where it goes ([label](href), IDN or look-alike host) drawn in cyan on a wash, as inline code is |
+| Add HISTORY.md, a weekly user-facing changelog, and keep it current from each PR | #287 | N/A-iOS |  | apron-web HISTORY.md changelog |
+| HISTORY.md: Changed means "needs your attention", and passkeys from any client are a new feature | #288 | N/A-iOS |  | HISTORY.md wording rules |
+| AGENTS.md: hand HISTORY.md updates to a fresh subagent where one can start | #289 | N/A-iOS |  | AGENTS.md subagent rule for HISTORY.md |
+| e2e mock server lists token alongside email (§4.11) | #291 | N/A-iOS |  | e2e mock lists token with email (§4.11). Ladle's PreviewServer should do the same if it lists email |
+| Smaller startup JS: drop markdown-it's unused rules, share one icon component | #295 | N/A-iOS |  | Bundle trimming |
+| Fix tab title display after browser back/forward navigation | #300 | N/A-iOS |  | Chrome's stale tab title on back/forward |
+| Description sheet polish (fold back, ⌄ always, focus, phone height), and 7–12% fewer JS calls at load and while typing | #301 | missing |  | Description sheet polish (fold back, ⌄ always, phone height) plus perf. Adjacent to agy #299; hand the polish to agy, the perf is N/A |
+| Perf scenarios that layout doesn't move, jump-to-latest with the scroll, and the interop contract current again | #304 | N/A-iOS |  | Perf scenarios are N/A. The jump-to-latest button showing with the scroll is a small check in TimelineView |
+| Image viewer: zoom into the original file; arrows pan and zoom is announced | #306 | missing |  | Image viewer zoomed past the preview loads the original upload in place; zoom announced to VoiceOver. Adjacent to agy #303 |
+| Room edits send only what changes, as v10's room_set merges | #310 | has | `Kit/RoomHeader.swift` (`editRoom`) | Both fields go on every save, an emptied one as `""`, which clears it. `testAnEmptiedTitleOrDescriptionIsSentEmptyAsTheServerKeepsWhatIsLeftOut`. |
+| Links: a slow server no longer makes a reload say the room isn’t available | #312 | missing |  | A link's room wait starts only once signed in with rooms listed, so a slow server doesn't drop the link. Unchecked whether Ladle times out a link |
+| Sign-in screen: less to read, and the choices you've made easy to see | #313 | missing |  | Sign-in screen folds the server's welcome to two lines after a first sign-in; the chosen way and card outlined in the accent |
+| Fix New divider placement and link consumption on reload | #316 | missing |  | The New divider waits for catch-up after a kept-history relaunch; a shown message= or user= anchor isn't followed again on relaunch. Unchecked against Ladle's land/newLine |
+| Offer notifications at the first reply to you, not only a mention; bump protocol | #317 | N/A-iOS |  | Ladle shows no notifications, by the owner's choice. |
+| Start thread: "Add reply" or "Add first message" ahead of "Add description" | #320 | missing |  | New Thread from a message: Add Reply (or Add First Message from a room's +), sent from the thread's composer as a reply into the room's message |
+| Tidy the profile card: one status line, actions as a list | #321 | missing |  | Profile card with status and last seen on one line, actions as a list of rows |
+| Forget a user the server removed, with what they sent, reacted and joined | #322 | has | `Kit/ServerSession.swift` (`case "user"`), `Kit/ReplayStore.swift` (`forget(user:)`) | A `user` notification with `new: {}` forgets the account and its messages, reaction sets and memberships. `testAnAccountTheServerRemovedIsForgottenWithItsMessagesReactionsAndMemberships`. |
+| Animated images: a Play animations preference, a 5-second autoplay limit, and Play / Pause on each GIF | #323 | missing |  | Preferences > Media > Play Animations (System, Always, Never); autoplay stops after 5 s on screen; Play/Pause badge on uploaded GIFs; link cards hold still |
+| Push for protocol v11: triggers per kind, push state in Preferences, v10 servers still work | #324 | N/A-iOS |  | Ladle shows no notifications, by the owner's choice. Ladle registers no push. |
+| Icons: lucide's drawn as static markup at build time (−8.7% calls at load) | #325 | N/A-iOS |  | Lucide icons inlined at build |
+| Messages: an edited dot at the end of the last line that opens to "edited" or "edited by Name" | #327 | missing |  | An edited dot at the end of the last line; tap or long-press opens "edited" or "edited by Name" (amber for someone else's edit). sync-1110-data's #242 commit adds "edited by"; check how it draws |
+| Composer: Mention and emoji never write over the draft, and Restore after one change takes a lot of it out | #328 | missing |  | Mention and emoji never write over a lost selection; a Restore bar after one change removes 8 or more words |
+| Edited: any change after posting counts, by one rule; the pill opens at once, fainter | #329 | missing |  | Edited means log_id != message_id, one rule; the pill opens at once (with #327) |
+| Restore: offered from 8 words, at no cost per key, and clear of the description's toolbar | #330 | missing |  | Restore from 8 words (with #328). Clear of the description toolbar is adjacent to agy #299 |
+| Fix flaky e2e tests (and the / typed early that caused two), and merge tests that share one setup | #331 | N/A-iOS |  | e2e flakes; the "/ typed before the commands loaded" bug folds into #298 |
+| Push: stay correct with the unread trigger, read, and unregistering by kind | #332 | N/A-iOS |  | Ladle shows no notifications, by the owner's choice. Ladle registers no push. |
+| ext:remote: people and rooms from other servers, as "Shared host" and "Shared remote" | #333 | missing |  | ext:remote: remote users as "Name (host)" with a globe, a Remote member section, rooms "Shared with" or "Hosted by"; a quote names its remote sender's server |
+| Replies find older messages, from local history or by paging back; reading back loads ahead | #334 | missing |  | Reply quotes look up kept history; a quote not loaded says "Message not loaded" and pages back to it on tap |
+| History: load older with progress and Cancel, keep device history past the server's, jump far back without drawing it all | #335 | missing |  | Load older history to a target under a progress bar with Cancel; kept history reaches past the server's retention with a line where the server's ends; nothing older than Retention is loaded |
+| Server refusals read "Message refused: …" | #336 | missing |  | A server refusal reads "Message refused: …", "Edit refused: …" and so on |
+| "History ends here" where both end; search opens with / or Ctrl+Alt+/, leaving Ctrl/⌘F to the browser | #337 | missing |  | "History ends here", "Local history ends here" and "Server history ends here" lines. The / and Ctrl+Alt+/ search keys are N/A-iOS: Ladle keeps ⌘F, which no browser claims |
+| Sidebar: ask before leaving a thread from its row | #339 | has |  | Ask before leaving a thread from its row. Ladle's rooms list already asks before every Leave |
+| /debug-reveal-token: a hidden command that shows this session's token, for debugging | #340 | missing |  | Hidden /debug-reveal-token shows the session token in a ~private notice with Copy, after a warning |
+| Announce on pull_request, which GitHub allows without an Actions policy | #343 | N/A-iOS |  | GitHub Actions trigger |
+| Keep waiting for a Bluesky sign-in window cut off from the app | #344 | N/A-iOS |  | Popup COOP; ASWebAuthenticationSession reports its own end |
+| Fetch less after a deploy and measure it; static icon sizes, one popover helper, consistent wording | #345 | N/A-iOS |  | Service worker precache by ETag; wording consolidation is web copy |
+| Sign-in follow-ups: an ink focus ring, an external icon, and Try again for a lost window | #347 | missing |  | Sign-in follow-ups: an external icon and Try Again for a lost sign-in window. Part of the sign-in group |
+| Word the read-only guest hint without naming passkeys | #348 | missing |  | Read-only guest hint worded without naming passkeys |
+| Read-only bar: Sign in to post, with Sign in where this browser has a way in | #349 | partial |  | Read-only bar reads "Sign in to post" with Sign In where this device has a way in. Ladle has ReadOnlyPrompt; wording and the condition are unchecked |
+| Treat an account merged or renamed into yours as you | #351 | missing |  | A user merged into yours (§3.3.3 new is you, old another account) counts as you: not unread, no alerts, yours to edit, listed once. Checked: isYou reads formerUserIDs, but the merge branch calls users.rename without adding old to formerUserIDs |
+| Center the letter in small initials avatars | #353 | missing |  | Initials centred in 16 pt avatars. Check Ladle's Avatar at xs |
+| Faster CI and test runs, and eleven flaky tests fixed | #354 | N/A-iOS |  | CI speed and flakes |
+| Restore: offered after a longer text is pasted over the draft | #355 | missing |  | Restore offered after a paste over the draft (with #328) |
+| History bar's count before its first page, faster typing in long drafts, and test fixes | #356 | missing |  | History bar shows its count before the first page (with #335). The long-draft typing speedup is perf, N/A |
+| One shape, colour and set of components for floating pills and cards | #357 | missing |  | One shape for floating pills (36 pt, 28 pt lead and controls) and cards; reconnect pill gets × and an icon Try Again |
+| One ×, one @ and one pill shape; pills fit their words and keep controls on their first line | #358 | missing |  | One ×, one @, pills fit their words |
+| Connect to another server… opens the server in a new tab | #359 | N/A-iOS |  | Connect to another server opens a new browser tab; Ladle holds every server at once |
+| Notices sheet; soft fill for action icon buttons; tidier update and connection notices | #360 | missing |  | --wash for controls on coloured grounds; soft fill on action icon buttons; "Signed out" without a reason when Sign In can fix it |
+| Controls on coloured backgrounds hover in --wash, not grey | #362 | missing |  | Hover and pressed on plum, rust and denim rows use --wash and --wash-strong. Arrives with the token move; pointer hover on iPad only |
+| Jump bar: a round arrow for the jump, the whole pill clickable, mentions only | #364 | missing |  | Jump pill shows only mentions, with a round down arrow; the whole pill is the button |
+| Name the room and server in the tab title | #365 | missing |  | The scene title names the room and server, for the iPad app switcher and the Catalyst window |
+| Bump protocol from `37d4040` to `d12d126` | #370 | N/A-iOS |  | apron-web's protocol pin to d12d126. Ladle's pin move is its own step (see Wire) |
+| Composer: Ctrl/⌘+↑ ↓ cycles your previous messages; Esc dismisses Restore | #371 | missing |  | ⌘↑ and ⌘↓ in the empty composer step through your previous messages here; Escape dismisses Restore |
+| Connect screen: allow ws:// with an unencrypted warning, shown also when the browser blocks it | #373 | partial |  | ws:// off this device allowed with an unencrypted warning. Checked: ConnectForm accepts ws:// with no warning. Inferred, not checked: ATS needs an exception for a ws:// connection |
+| Fix /avatar from the composer hanging on Uploading… when refused | #374 | missing |  | /avatar readies its image as the profile editor does (square, server size) and a refused write ends the upload |
+| Composer: open the autocomplete above a pasted picture, not over it | #375 | missing |  | The autocomplete opens above staged files, not over them |
+| Members: count a large room's unlisted members under Offline, as "(of N)" | #377 | missing |  | A large room's unlisted members counted under Offline as "(of N)" |
+| Perf budget: flag memory leaks from interactions, and report the tab's memory | #379 | N/A-iOS |  | Memory leak budget |
 
 ## Ladle only
 
