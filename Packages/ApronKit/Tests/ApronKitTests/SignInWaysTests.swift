@@ -144,6 +144,37 @@ final class SignInWaysTests: XCTestCase {
         XCTAssertEqual(session.signInNeeded, "Session expired")
     }
 
+    func testANewAddressNeverGetsTheOldAddresssToken() async throws {
+        var saved = record
+        saved.account = ServerRecord.Account(userID: "ada", name: "Ada", scheme: "token")
+        try tokens.setToken("st_1", for: saved.id)
+        session = makeSession(saved)
+        session.start()
+        let first = await transport(0)
+        _ = await frames(first, count: 2)
+        await first.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await first.deliver(["id": "c2", "result": ["joined": []]])
+        await eventually("signed in") { session.status == .signedIn }
+
+        var moved = session.record
+        moved.url = URL(string: "wss://other.example/ws")!
+        await session.update(moved)
+        let second = await transport(1)
+        await eventually("signed out at the new address") { session.status == .signedOut }
+        let sent = await second.sentLog
+        XCTAssertEqual(sent, [], "no token goes to the new address (§3.2.1)")
+        XCTAssertNil(try tokens.token(for: saved.id))
+        XCTAssertNil(session.record.account)
+        XCTAssertNil(session.you)
+        XCTAssertEqual(session.record.url, URL(string: "wss://other.example/ws"))
+
+        var renamed = session.record
+        renamed.label = "Other"
+        try tokens.setToken("st_2", for: saved.id)
+        await session.update(renamed)
+        XCTAssertEqual(try tokens.token(for: saved.id), "st_2", "a new name keeps the token")
+    }
+
     func testAnExternalSignInWithoutAReturnShowsThePageAndTakesItsCode() async throws {
         session.start()
         let socket = await transport(0)

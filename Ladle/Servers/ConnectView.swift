@@ -409,7 +409,7 @@ struct ConnectView: View {
         error = nil
         Task {
             defer { working = false }
-            let session = store.save(form.saved(at: url))
+            let session = await store.save(form.saved(at: url))
             self.session = session
             for _ in 0 ..< 200 where session.server == nil || session.status == .connecting {
                 if case .stopped = session.status { break }
