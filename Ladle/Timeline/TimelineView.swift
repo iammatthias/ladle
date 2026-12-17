@@ -759,7 +759,7 @@ struct TimelineView: View {
             }
             if let description = pinnedDescription {
                 PinnedDescription(text: description, thread: session.store.room(roomID)?.parentRoomID != nil, session: session,
-                                  open: $descriptionOpen) {
+                                  open: $descriptionOpen, edit: session.mayEdit(roomID) ? { editingRoom = true } : nil) {
                     hidden.hide(draftKey, description: description)
                     descriptionOpen = false
                 }
@@ -1471,13 +1471,15 @@ struct ThreadCard: View {
 
 /// The web's ThreadDescription: a room's or thread's description pinned under the header, its
 /// Markdown rendered as a message's. It previews five and a half lines (apron-web #246), faded
-/// where it is cut so the half line says there is more; a tap opens the rest and folds it again,
-/// and × puts it away.
+/// where it is cut so the half line says there is more; one cut off offers Read all and Show
+/// less, spelled out, and one that shows it all offers nothing to open (#319). Whoever may edit
+/// it gets a pencil beside its ×, and × puts it away.
 struct PinnedDescription: View {
     let text: String
     let thread: Bool
     let session: ServerSession
     @Binding var open: Bool
+    var edit: (() -> Void)?
     let dismiss: () -> Void
     @State private var fullHeight: CGFloat = 0
     @Environment(\.fixedTypeSize) private var fixedTypeSize
@@ -1498,36 +1500,52 @@ struct PinnedDescription: View {
         HStack(alignment: .top, spacing: Tokens.Space.s2) {
             Image(systemName: "text.alignleft").imageScale(.small).foregroundStyle(Palette.inkMuted).padding(.top, Tokens.Space.s2 + 3)
                 .accessibilityHidden(true)
-            blocks
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: clipped ? previewHeight : nil, alignment: .top)
-                .background(alignment: .top) {
-                    // The whole of it, unseen, measured at the width shown, to know whether the preview cuts it.
-                    blocks.fixedSize(horizontal: false, vertical: true).hidden()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                }
-                .clipped()
-                .mask {
-                    LinearGradient(stops: [.init(color: .black, location: 0),
-                                           .init(color: .black, location: clipped ? 1 - 16 / max(previewHeight, 16) : 1),
-                                           .init(color: clipped ? .clear : .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                .padding(.vertical, Tokens.Space.s2)
-                .contentShape(Rectangle())
-                .onTapGesture { if clipped || open { open.toggle() } }
-                .accessibilityActions {
-                    if clipped || open {
-                        Button(open ? "Show less of the description" : "Show the whole description") { open.toggle() }
+            VStack(alignment: .leading, spacing: 0) {
+                blocks
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: clipped ? previewHeight : nil, alignment: .top)
+                    .background(alignment: .top) {
+                        // The whole of it, unseen, measured at the width shown, to know whether the preview cuts it.
+                        blocks.fixedSize(horizontal: false, vertical: true).hidden()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                     }
+                    .clipped()
+                    .mask {
+                        LinearGradient(stops: [.init(color: .black, location: 0),
+                                               .init(color: .black, location: clipped ? 1 - 16 / max(previewHeight, 16) : 1),
+                                               .init(color: clipped ? .clear : .black, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                    .padding(.top, Tokens.Space.s2)
+                    .padding(.bottom, clipped || open ? 0 : Tokens.Space.s2)
+                    .contentShape(Rectangle())
+                    .onTapGesture { if clipped || open { open.toggle() } }
+                if clipped || open {
+                    Button { open.toggle() } label: {
+                        Label(open ? "Show less" : "Read all", systemImage: open ? "chevron.up" : "chevron.down")
+                            .labelStyle(TightLabel())
+                    }
+                    .buttonStyle(.plain)
+                    .apText(.sm, .medium)
+                    .foregroundStyle(Palette.inkMuted)
+                    .touchTarget()
+                    .accessibilityLabel(open ? "Show less of the description" : "Show the whole description")
                 }
+            }
         }
-        .padding(.trailing, Tokens.Size.touchTarget)
+        .padding(.trailing, Tokens.Size.touchTarget * (edit == nil ? 1 : 2))
         .overlay(alignment: .topTrailing) {
-            Button("Hide Description", systemImage: "xmark", action: dismiss)
-                .labelStyle(.iconOnly)
-                .buttonStyle(GhostButtonStyle())
-                .accessibilityLabel("Hide description")
+            HStack(spacing: 0) {
+                if let edit {
+                    Button("Edit Description", systemImage: "pencil", action: edit)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(GhostButtonStyle())
+                }
+                Button("Hide Description", systemImage: "xmark", action: dismiss)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(GhostButtonStyle())
+                    .accessibilityLabel("Hide description")
+            }
         }
         .padding(.leading, Tokens.Space.s3)
         .padding(.vertical, Tokens.Space.s1)
