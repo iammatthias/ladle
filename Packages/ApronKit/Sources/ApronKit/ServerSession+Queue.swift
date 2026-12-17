@@ -1,8 +1,10 @@
 import Foundation
 
-/// A message waiting to be sent (UX spec 4.2): what the composer sent, as `send` takes it.
+/// A message waiting to be sent (UX spec 4.2), decided as a message when it was written: it goes
+/// as a `message` whatever the server offers by then, never read again as a command.
 public struct QueuedMessage: Hashable, Sendable {
     public let roomID: String
+    /// `body.text` as it is to be logged: a `//` the composer read is already one `/`.
     public let text: String
     public let replyTo: LogID?
     public let mentions: [String]
@@ -273,7 +275,8 @@ extension ServerSession {
     }
 
     /// Queues a message and sends it now if signed in, or on the next sign-in as the same user.
-    /// Commands are not queued: they need a connection (UX spec 4.2).
+    /// `text` is the `body.text` to log, sent as written. Commands are not queued: they need a
+    /// connection (UX spec 4.2).
     public func post(_ text: String, in roomID: String, replyTo: LogID? = nil, mentions: [String] = [], links: [Embed] = [],
                      attachments: [Attachment] = []) {
         enqueue(.message(QueuedMessage(roomID: roomID, text: text, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)))
@@ -469,10 +472,16 @@ extension ServerSession {
         }
         switch action.kind {
         case .message(let message):
-            let logged = try await send(message.text, in: message.roomID, replyTo: message.replyTo, mentions: message.mentions,
-                                        links: message.links, attachments: message.attachments, id: action.requestID)
+            let params = action.sentParams ?? .object(Self.messageParams(message.text, in: message.roomID, replyTo: message.replyTo,
+                                                                         mentions: message.mentions, links: message.links,
+                                                                         attachments: message.attachments))
+            if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
+            try await joinFirst(message.roomID)
+            sentMessage(in: message.roomID)
+            let result = try await request("message", params, id: action.requestID)
+            startWrites(for: message.attachments, listedIn: result, roomID: message.roomID)
             // The server logged nothing (§3.5.1): there is no message to hand the row to.
-            if let logged {
+            if let logged = LogID(result["message_id"]) {
                 mark(action.id, .sent(logged))
                 queueSent += 1
             } else {
@@ -528,7 +537,9 @@ extension ServerSession {
     /// The request an action makes when it first goes.
     private func request(for kind: QueuedAction.Kind) -> (String, JSONValue) {
         let params: JSONValue = switch kind {
-        case .message: .null
+        case .message(let message):
+            .object(Self.messageParams(message.text, in: message.roomID, replyTo: message.replyTo, mentions: message.mentions,
+                                       links: message.links, attachments: message.attachments))
         case .edit(let snapshot, true):
             ["message_id": snapshot.messageID.json, "room_id": .string(snapshot.roomID), "body": ["text": snapshot.body?["text"] ?? ""]]
         case .edit(let snapshot, false): .object(saveParams(snapshot, in: snapshot.roomID))
@@ -559,9 +570,8 @@ extension ServerSession {
     func adoptEcho(_ messages: [MessageSnapshot]) {
         guard let inFlight, let index = outbox.firstIndex(where: { $0.id == inFlight }), outbox[index].state == .sending,
               let item = outbox[index].message else { return }
-        let text = Draft(text: item.text, commands: server?.has("command") == true).text
         for message in messages where message.logID == message.messageID && isYou(message.from.userID)
-            && message.roomID == item.roomID && message.plainText == text && message.replyTo == item.replyTo {
+            && message.roomID == item.roomID && message.plainText == item.text && message.replyTo == item.replyTo {
             outbox[index].state = .sent(message.messageID)
         }
     }

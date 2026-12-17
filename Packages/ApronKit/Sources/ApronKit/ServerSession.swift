@@ -1468,16 +1468,23 @@ public final class ServerSession {
             try await joinFirst(roomID)
             sentMessage(in: roomID)
         }
-        var body: [String: JSONValue] = ["text": .string(draft.text), "format": "markdown"]
-        if !mentions.isEmpty { body["mentions"] = .array(mentions.map(JSONValue.string)) }
-        let embeds = links.map(\.json) + attachments.map(Self.uploadEmbed)
-        if !embeds.isEmpty { body["embeds"] = .array(embeds) }
-        var params: [String: JSONValue] = ["room_id": .string(roomID), "body": .object(body)]
-        if let replyTo { params["reply_to"] = ["message_id": replyTo.json] }
+        var params = Self.messageParams(draft.text, in: roomID, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)
         if sharesText, !draft.isCommand, server?.has("ext:editors") == true { params["ext"] = Editors.sharedText }
         let result = try await request(draft.isCommand ? "command" : "message", .object(params), id: id)
         startWrites(for: attachments, listedIn: result, roomID: roomID)
         return draft.isCommand ? nil : LogID(result["message_id"])
+    }
+
+    /// A `message` request's params for `text` as it is to be logged, read as nothing else.
+    static func messageParams(_ text: String, in roomID: String, replyTo: LogID?, mentions: [String], links: [Embed],
+                              attachments: [Attachment]) -> [String: JSONValue] {
+        var body: [String: JSONValue] = ["text": .string(text), "format": "markdown"]
+        if !mentions.isEmpty { body["mentions"] = .array(mentions.map(JSONValue.string)) }
+        let embeds = links.map(\.json) + attachments.map(uploadEmbed)
+        if !embeds.isEmpty { body["embeds"] = .array(embeds) }
+        var params: [String: JSONValue] = ["room_id": .string(roomID), "body": .object(body)]
+        if let replyTo { params["reply_to"] = ["message_id": replyTo.json] }
+        return params
     }
 
     /// Asks the server which commands this user may run: once a connection, and again only when

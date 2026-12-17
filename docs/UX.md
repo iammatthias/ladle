@@ -759,6 +759,7 @@ As built (`Kit/PaneLoading.swift`, `Timeline/PaneLoadingViews.swift`), as apron-
 **Outbox rules.**
 
 - **Pending row.** A queued message shows in the timeline at once as a message row of yours, dimmed, with `clock` and "Sending…" under it; a photo it carries shows as itself, with "Uploading…" along its foot once the write starts. VoiceOver reads the row with "Sending…" after the text. Its menu offers Cancel Sending (3.8).
+- **Decided once.** A queued message keeps the body the composer read when you sent it and goes as a `message`, even if the server offers `command` by the time it goes. Only text the composer read as a message queues.
 - **Identity.** A queued message sends only when the signed-in `user_id` matches the one that queued it. If you sign in as someone else, the message becomes "Not sent".
 - **Order.** Each room sends its queue in order, one request at a time.
 - **Errors.**

@@ -51,15 +51,14 @@ extension QueuedAction {
     var localID: LogID { LogID(String(Int(queuedAt.timeIntervalSince1970 * 1000))) ?? LogID("0")! }
 
     /// The message as its row shows it before the server's snapshot arrives: from `you`, at the
-    /// time it was queued, its body as `send` builds it (`//` loses a slash where the server has
-    /// commands), each upload an `upload` embed without a `url` (pending), which is how the
-    /// server's snapshot shows it until the write lands.
+    /// time it was queued, its body as it goes, each upload an `upload` embed without a `url`
+    /// (pending), which is how the server's snapshot shows it until the write lands.
     @MainActor
-    func snapshot(from: UserObject, commands: Bool) -> MessageSnapshot? {
+    func snapshot(from: UserObject) -> MessageSnapshot? {
         guard let message else { return nil }
         let (text, mentions, links, attachments, roomID, replyTo) =
             (message.text, message.mentions, message.links, message.attachments, message.roomID, message.replyTo)
-        var body: [String: JSONValue] = ["text": .string(ServerSession.Draft(text: text, commands: commands).text), "format": "markdown"]
+        var body: [String: JSONValue] = ["text": .string(text), "format": "markdown"]
         if !mentions.isEmpty { body["mentions"] = .array(mentions.map(JSONValue.string)) }
         let embeds = links.map(\.json) + attachments.map { ServerSession.uploadEmbed($0) }
         if !embeds.isEmpty { body["embeds"] = .array(embeds) }
@@ -188,9 +187,8 @@ extension ServerSession {
         closeRun()
         // Queued messages the server has not shown yet, as this device reads them, last.
         let sender = you ?? UserObject(["user_id": .string(queued.first?.userID ?? "you")])
-        let commands = server?.has("command") == true
         for item in queued where item.sentID.map({ store.message($0) == nil }) ?? true {
-            guard let sender, let message = item.snapshot(from: sender, commands: commands) else { continue }
+            guard let sender, let message = item.snapshot(from: sender) else { continue }
             push(day: startOfDay(message.date))
             items.append(.message(message, continues: continues(message), pending: item))
             previous = message

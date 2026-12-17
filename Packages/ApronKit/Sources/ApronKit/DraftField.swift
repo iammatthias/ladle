@@ -257,7 +257,9 @@ extension ServerSession {
         }
         guard action.isCommand else {
             let links = linkPreviews.embeds(in: text, dismissed: draft.dismissedPreviews)
-            post(text, in: roomID, replyTo: field.replyTo, mentions: mentions, links: links, attachments: attachments)
+            // The body as read now, so the queue never reads it again (`QueuedMessage`).
+            let body = if case .message(let body) = action { body } else { text }
+            post(body, in: roomID, replyTo: field.replyTo, mentions: mentions, links: links, attachments: attachments)
             return nil
         }
         return try await run(action, from: draft, in: roomID, mentions: mentions)

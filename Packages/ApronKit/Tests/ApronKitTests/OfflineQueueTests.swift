@@ -48,9 +48,9 @@ final class OfflineQueueTests: ScriptedSessionCase {
 
     /// Reconnects on a new socket and signs back in, `meanwhile` arriving between the auth result
     /// and the room list's, as notifications do once the server has signed you in.
-    private func comeBack(meanwhile: [JSONValue] = []) async throws -> FakeTransport {
+    private func comeBack(meanwhile: [JSONValue] = [], offering extra: [String] = []) async throws -> FakeTransport {
         let joined: JSONValue = [["room_id": "general", "log_id": "100", "title": "General"]]
-        let next = queueTransport(capabilities: capabilities)
+        let next = queueTransport(capabilities: capabilities + extra)
         clock.release()
         let opening = await sent(next, count: 2)
         let auth = try JSONValue(parsing: opening[0])["id"]!.stringValue!
@@ -210,6 +210,30 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(frame["id"]?.stringValue, queued[0].id)
         XCTAssertEqual(frame["params"]?["reply_to"], ["message_id": "200"])
         XCTAssertEqual(frame["params"]?["body"]?["text"], "kept")
+    }
+
+    func testAQueuedMessageGoesAsTheMessageItWasWrittenAsWhateverTheServerOffersLater() async throws {
+        await goAway()
+        _ = try await session.submit(ComposerDraft(field: DraftField(text: "/kick alice")), in: "general")
+        XCTAssertEqual(session.outbox.count, 1, "without `command`, slash text is a message and queues")
+
+        let commanding = try await comeBack(offering: ["command"])
+        let first = await frames(after: 2, on: commanding, expecting: 1)[0]
+        XCTAssertEqual(first["method"], "message", "a server offering `command` later does not make it one")
+        XCTAssertEqual(first["params"]?["body"]?["text"], "/kick alice")
+        await answer(first, on: commanding, ["message_id": "300"])
+        await eventually("sent") { session.outbox.allSatisfy { $0.sentID != nil } }
+
+        _ = try await session.submit(ComposerDraft(field: DraftField(text: "//slash")), in: "general")
+        let second = await frames(after: 3, on: commanding, expecting: 1)[0]
+        XCTAssertEqual(second["params"]?["body"]?["text"], "/slash", "with `command`, `//` loses a slash")
+        await commanding.dropFromServer()
+        await eventually("away again") { session.status != .signedIn }
+
+        socket = commanding
+        let plain = try await comeBack()
+        let again = await frames(after: 2, on: plain, expecting: 1)[0]
+        XCTAssertEqual(again, second, "the same request again, not the text read anew without `command` (§1.2)")
     }
 
     func testAnActionThatWentOnceGoesAgainUnchangedAfterADrop() async throws {
