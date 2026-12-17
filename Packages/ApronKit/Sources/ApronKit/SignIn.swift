@@ -1,9 +1,10 @@
 import Foundation
 
-/// One `auth` request a user can make (§3.2, §4.11). Email and external sign-in are two requests:
-/// a proposal, then approval with the code the server mailed or its page showed, which works only
-/// on the connection that proposed (§4.11.2), or with the token of the link that came back, which
-/// works on any connection not signed in. Passkeys are a ceremony of their own (`usePasskey`).
+/// One `auth` request a user can make (§3.2, §4.11, §4.12). Email sign-in is two requests: a
+/// proposal, then approval with the code the server mailed, which works only on the connection
+/// that proposed (§4.11.2), or with the token of the link that came back, which works on any
+/// connection not signed in. External sign-in is a begin, the server's page, then the code that
+/// page came back with (`Authorization`). Passkeys are a ceremony of their own (`usePasskey`).
 public enum SignIn: Hashable, Sendable {
     /// A bearer token from another client, such as one `/invite-bot` issued (§3.2.1).
     case token(String)
@@ -13,12 +14,12 @@ public enum SignIn: Hashable, Sendable {
     case guest(name: String?)
     case emailProposal(address: String)
     case emailCode(String)
-    /// Proposes a sign-in on the server's page; with `returnURL` the page comes back with a link,
-    /// else it shows a code (§4.11.5).
-    case externalProposal(returnURL: URL?)
-    case externalCode(String)
-    /// The token of a link with the `state` of this device's own proposal (§4.11.2).
-    case ownLink(String, scheme: ProposalScheme)
+    /// Asks for the server's sign-in page (§4.12.1), by the `ext:auth_external` way chosen.
+    case externalBegin(prefer: String?)
+    /// The code the page came back with (§4.12.2).
+    case externalCode(CodeRedemption)
+    /// The token of a link with the `state` of this device's own email proposal (§4.11.2).
+    case ownLink(String)
     /// The token of any other sign-in link, once the user confirmed it: presented as `token`
     /// (link.apron.chat SPEC §2.1), and remembered as `link`, an email or external sign-in.
     case link(String)
@@ -27,9 +28,8 @@ public enum SignIn: Hashable, Sendable {
         switch self {
         case .token, .signUp, .link: "token"
         case .guest: "guest"
-        case .emailProposal, .emailCode: "email"
-        case .externalProposal, .externalCode: "external"
-        case .ownLink(_, let scheme): scheme.rawValue
+        case .emailProposal, .emailCode, .ownLink: "email"
+        case .externalBegin, .externalCode: "external"
         }
     }
 
@@ -39,8 +39,14 @@ public enum SignIn: Hashable, Sendable {
         return scheme
     }
 
-    /// Whether a successful reply carries `you`. A proposal authenticates nothing (§4.11.1).
-    public var authenticates: Bool { proposal == nil }
+    /// Whether a successful reply carries `you`. A proposal or a begin authenticates nothing
+    /// (§4.11.1, §4.12.1).
+    public var authenticates: Bool {
+        switch self {
+        case .emailProposal, .externalBegin: false
+        default: true
+        }
+    }
 
     /// The token to resume with when the result carries none: a bearer token stays the one
     /// (§3.2.1).
@@ -60,13 +66,10 @@ public enum SignIn: Hashable, Sendable {
         }
     }
 
-    /// A proposal's scheme: it carries a `state`, which is remembered.
-    public var proposal: ProposalScheme? {
-        switch self {
-        case .emailProposal: .email
-        case .externalProposal: .external
-        default: nil
-        }
+    /// An email proposal carries a `state`, which is remembered (§4.11.1).
+    public var proposes: Bool {
+        if case .emailProposal = self { return true }
+        return false
     }
 
     /// The `auth` params. `state` goes only on a proposal (§4.11.1).
@@ -82,17 +85,26 @@ public enum SignIn: Hashable, Sendable {
         case .emailProposal(let address):
             params["email"] = .string(address)
             params["state"] = .string(state)
-        case .emailCode(let code), .externalCode(let code), .ownLink(let code, _), .link(let code):
+        case .emailCode(let code), .ownLink(let code), .link(let code):
             params["token"] = .string(code)
-        case .externalProposal(let returnURL):
-            if let returnURL { params["return_url"] = .string(returnURL.absoluteString) }
-            params["state"] = .string(state)
+        case .externalBegin(let prefer):
+            params.merge(Self.externalBeginParams(prefer: prefer)) { _, begin in begin }
+        case .externalCode(let redemption):
+            params.merge(redemption.params) { _, code in code }
         }
         return .object(params)
     }
 }
 
 extension SignIn {
+    /// An external begin (§4.12.1), with the `ext:auth_external` way chosen where the server
+    /// lists ways.
+    static func externalBeginParams(prefer: String?) -> [String: JSONValue] {
+        var params: [String: JSONValue] = ["scheme": "external"]
+        if let prefer { params["ext"] = ["auth_external": ["prefer": .string(prefer)]] }
+        return params
+    }
+
     /// Whether a token is a sign-up invite, which creates an account rather than signing in to one.
     public static func isSignUpInvite(_ token: String) -> Bool { token.hasPrefix("apron_join_") }
 }
@@ -101,9 +113,8 @@ public enum SignInOutcome: Hashable, Sendable {
     case signedIn(UserObject)
     /// The server mailed a code; approve it with `.emailCode` on the same connection.
     case codeSent(to: String)
-    /// The server's sign-in page to open (§4.11.5). With `returns` it comes back with a link;
-    /// else it shows a code for `.externalCode` on the same connection.
-    case page(URL, returns: Bool)
+    /// The server's sign-in page to open, then `finish` with where it came back to (§4.12.2).
+    case authorize(Authorization)
 }
 
 /// A token as a user pastes or scans it: the bare token, or a sign-in link (link.apron.chat SPEC

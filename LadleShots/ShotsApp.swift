@@ -50,7 +50,7 @@ enum Screen: String, CaseIterable {
     case emojiStandard = "emoji-standard"
     case floatingDay = "floating-day", mentionPulse = "mention-pulse", mentionRun = "mention-run", welcome
     case connectPasskey = "connect-passkey", connectPasskeyCreate = "connect-passkey-create", connectPasskeyUnavailable = "connect-passkey-unavailable"
-    case connectExternalCode = "connect-external-code", youSignIn = "you-signin", youAddEmail = "you-add-email", roomsHeld = "rooms-held", roomsNudge = "rooms-nudge"
+    case connectExternal = "connect-external", youSignIn = "you-signin", youAddEmail = "you-add-email", roomsHeld = "rooms-held", roomsNudge = "rooms-nudge"
     case liveTextFinished = "live-text-finished", liveText = "live-text", liveTextWaiting = "live-text-waiting", terminalViewer = "terminal-viewer"
     case readReceipts = "read-receipts", profileReceipts = "profile-receipts"
     case roomsNewerServer = "rooms-newer-server", serverPaneNewer = "server-pane-newer"
@@ -194,9 +194,6 @@ enum Renderer {
                 _ = try? await home.listUnjoinedRooms()
                 try? await home.open(PreviewFixtures.gardenRoomID)
             }
-            if shot.screen == .connectExternalCode, let fresh = signIn.session(for: PreviewFixtures.freshID), fresh.pendingPage == nil {
-                _ = try? await fresh.signIn(.externalProposal(returnURL: nil))
-            }
             if shot.screen == .privateFull, !home.atPrivateRoomLimit { _ = try? await home.startPrivateRoom(with: []) }
             show(AnyView(view(shot.screen, store: store, home: home, staged: staged)
                 .environment(\.fixedTypeSize, shot.large ? .accessibility3 : .large)
@@ -247,12 +244,12 @@ enum Renderer {
                                 startPasskeyMode: screen == .connectPasskeyCreate ? .register : .login))
         case .connectPasskeyUnavailable:
             AnyView(ConnectView(store: store, record: store.session(for: PreviewFixtures.demoID)?.record, startMethod: .passkey))
-        case .connectExternalCode:
+        case .connectExternal:
             AnyView(ConnectView(store: signIn, record: fresh?.record, startMethod: .external))
         case .youSignIn:
             AnyView(owner.map { YouView(session: $0) })
         case .youAddEmail:
-            AnyView(owner.map { YouView(session: $0, adding: AddSignInRows.Adding(scheme: .email, email: "sam@example.com", codeSent: true)) })
+            AnyView(owner.map { YouView(session: $0, adding: AddSignInRows.Adding(email: "sam@example.com", codeSent: true)) })
         case .roomsHeld:
             AnyView(signIn.session(for: PreviewFixtures.heldID).map { held in NavigationStack { RoomListView(session: held, open: { _ in }) } })
         case .roomsNudge:
@@ -700,7 +697,7 @@ enum Renderer {
             // Eun-ji's mention of Sam as it arrives, its ring a third of the way out.
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(pulse: 0.35, scrollTo: "1793092500000")))
-        case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectExternalCode, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .roomsUnseenReactions, .unseenReactionJump:
+        case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectExternal, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .roomsUnseenReactions, .unseenReactionJump:
             // Drawn by `view` from the sign-in store.
             AnyView(EmptyView())
         case .mentionRun:

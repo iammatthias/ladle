@@ -65,8 +65,8 @@ public actor PreviewServer: FrameTransport {
         switch request["method"]?.stringValue {
         case "auth" where params?["token"]?.stringValue == Self.expiredToken:
             deliver(["id": id, "error": ["code": -32001, "message": "Your session expired. Sign in again."]])
-        case "auth" where params?["token"] == nil && params?["scheme"]?.stringValue == "external":
-            deliver(["id": id, "result": ["url": .string(Self.signInPage)]])
+        case "auth" where params?["code"] == nil && params?["scheme"]?.stringValue == "external":
+            deliver(["id": id, "result": ["external": ["url": .string(Self.signInPage)]]])
         case "auth" where params?["token"] == nil && params?["scheme"]?.stringValue == "email":
             deliver(["id": id, "result": [:]])
         case "auth":
@@ -148,8 +148,8 @@ public actor PreviewServer: FrameTransport {
 
     /// A saved token the server refuses, for a session held for its passkey.
     public static let expiredToken = "expired"
-    /// The external sign-in page every proposal gets (§4.11.5).
-    public static let signInPage = "https://owner.example/sso?p=Qm7x"
+    /// The external sign-in page every begin gets (§4.12.1).
+    public static let signInPage = "https://owner.example/oauth/authorize"
 
     /// A reaction the server refuses as over its posting limit (45 s, `ext:limits` `write`), so a
     /// preview can show sending paused. Any new upload is refused for two hours (`upload`).

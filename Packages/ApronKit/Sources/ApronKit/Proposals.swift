@@ -1,13 +1,8 @@
 import Foundation
 
-/// A way in that finishes outside the connection (§4.11).
-public enum ProposalScheme: String, Sendable, Hashable, CaseIterable {
-    case email, external
-}
-
-/// An email or external proposal this device made (§4.11.1), remembered by its `state` so a link
-/// that comes back with it is known for its own, as apron-web's `proposals.ts`: which server it
-/// went to, and whether it signs in or adds to an account.
+/// An email proposal this device made (§4.11.1), remembered by its `state` so a link that comes
+/// back with it is known for its own, as apron-web's `proposals.ts`: which server it went to,
+/// and whether it signs in or adds to an account.
 public struct Proposal: Hashable, Sendable {
     public enum Kind: String, Sendable, Hashable {
         /// Approves on a connection not signed in.
@@ -16,7 +11,6 @@ public struct Proposal: Hashable, Sendable {
         case addition
     }
 
-    public var scheme: ProposalScheme
     public var kind: Kind
     /// The saved server it went to; a link's token is for it alone.
     public var server: UUID
@@ -26,8 +20,7 @@ public struct Proposal: Hashable, Sendable {
     public var account: String?
     public var expires: Date
 
-    public init(scheme: ProposalScheme, kind: Kind, server: UUID, state: String, email: String? = nil, account: String? = nil, expires: Date) {
-        self.scheme = scheme
+    public init(kind: Kind, server: UUID, state: String, email: String? = nil, account: String? = nil, expires: Date) {
         self.kind = kind
         self.server = server
         self.state = state
@@ -39,7 +32,7 @@ public struct Proposal: Hashable, Sendable {
 
 /// The proposals still current, in `proposals.json` beside `servers.json`: an email link opens
 /// the app after it may have been closed. apron-web keeps 8 for an hour (`PROPOSAL_KEPT_MS`): a
-/// proposal expires within minutes, which leaves room for slow mail and a long sign-in page.
+/// proposal expires within minutes, which leaves room for slow mail.
 @MainActor
 public final class Proposals {
     public static let kept = 8
@@ -85,7 +78,7 @@ public final class Proposals {
     private func save() {
         guard let fileURL else { return }
         let json = JSONValue.array(entries.map { entry in
-            var object: [String: JSONValue] = ["scheme": .string(entry.scheme.rawValue), "kind": .string(entry.kind.rawValue),
+            var object: [String: JSONValue] = ["kind": .string(entry.kind.rawValue),
                                                "server": .string(entry.server.uuidString), "state": .string(entry.state),
                                                "expires": .number(String(Int(entry.expires.timeIntervalSince1970)))]
             if let email = entry.email { object["email"] = .string(email) }
@@ -97,13 +90,13 @@ public final class Proposals {
     }
 
     private static func read(_ entry: JSONValue) -> Proposal? {
-        guard let scheme = entry["scheme"]?.stringValue.flatMap(ProposalScheme.init(rawValue:)),
+        guard entry["scheme"]?.stringValue ?? "email" == "email",
               let kind = entry["kind"]?.stringValue.flatMap(Proposal.Kind.init(rawValue:)),
               let server = entry["server"]?.stringValue.flatMap(UUID.init(uuidString:)),
               let state = entry["state"]?.stringValue,
               let expires = entry["expires"]?.doubleValue
         else { return nil }
-        return Proposal(scheme: scheme, kind: kind, server: server, state: state, email: entry["email"]?.stringValue,
+        return Proposal(kind: kind, server: server, state: state, email: entry["email"]?.stringValue,
                         account: entry["account"]?.stringValue, expires: Date(timeIntervalSince1970: expires))
     }
 }
@@ -164,12 +157,12 @@ public enum AddableScheme: String, Sendable, Hashable, CaseIterable {
 /// The nudge to add a way back into an account (§3.2.1's SHOULD), as apron-web's `wayBackNudge`:
 /// the passkey, email and external schemes the server signs in with, when none of the ways the
 /// account is known to have (how it signed in, then what was added) is one of them. A `link`
-/// method is an email or an external sign-in, not known which.
+/// method is an email link's.
 public enum WayBack {
     public static func suggested(auth: [String], methods: [String]) -> [AddableScheme]? {
         guard !methods.isEmpty else { return nil }
         let signsIn = AddableScheme.allCases.filter { auth.contains($0.rawValue) }
-        let has = { (scheme: AddableScheme) in methods.contains(scheme.rawValue) || (scheme != .webauthn && methods.contains("link")) }
+        let has = { (scheme: AddableScheme) in methods.contains(scheme.rawValue) || (scheme == .email && methods.contains("link")) }
         guard !signsIn.isEmpty, !signsIn.contains(where: has) else { return nil }
         return signsIn
     }
@@ -194,56 +187,9 @@ public func additionErrorText(_ error: any Error, scheme: String) -> String {
     if let error = error as? RPCError, error.code == RPCError.Code.denied {
         switch scheme {
         case "email": return "That code was refused: it may be wrong or expired, or the address may belong to another account. Ask for a new code, or sign in with that address instead."
-        case "external": return "That was refused: the code may be wrong or expired, or that sign-in may belong to another account. Start again, or sign in with it instead."
+        case "external": return "That was refused: the sign-in may have expired, or it may belong to another account. Start again, or sign in with it instead."
         default: return "That link was refused: it may have expired or been used, be for signing in rather than adding, or be for another account, which it adds to only where that account is signed in. Open it again to sign in with it instead."
         }
     }
     return errorText(error)
-}
-
-/// The fragment of the URL an external page returns to (§4.11.2, §4.11.5):
-/// `#token=…&state=…&server=…`, form-encoded. `server` is ignored: a link with this device's
-/// `state` is for the server the proposal went to.
-public struct SignInFragment: Hashable, Sendable {
-    public var token: String
-    public var state: String?
-
-    public init(token: String, state: String?) {
-        self.token = token
-        self.state = state
-    }
-
-    public init?(_ url: URL) {
-        guard let fragment = url.fragment(percentEncoded: true), !fragment.isEmpty else { return nil }
-        var parts = URLComponents()
-        parts.percentEncodedQuery = fragment.replacingOccurrences(of: "+", with: "%20")
-        let items = parts.queryItems ?? []
-        guard let token = items.first(where: { $0.name == "token" })?.value?.trimmingCharacters(in: .whitespaces), !token.isEmpty else { return nil }
-        self.token = token
-        state = items.first(where: { $0.name == "state" })?.value.flatMap { $0.isEmpty ? nil : $0 }
-    }
-}
-
-/// An external sign-in page (§4.11.5): an absolute `https` URL, or `http` on a loopback host.
-/// Anything else, such as `javascript:…`, is refused.
-public enum SignInPage {
-    public static func accepts(_ url: URL) -> Bool {
-        guard let host = url.host()?.lowercased(), !host.isEmpty else { return false }
-        switch url.scheme?.lowercased() {
-        case "https": return true
-        case "http": return host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host == "::1"
-        default: return false
-        }
-    }
-
-    /// Where the page sends the user back (`return_url`): the origin the connection presents,
-    /// which a server trusts for its own web client, and which the app's
-    /// `ASWebAuthenticationSession` can catch only where its host is an associated domain. Nil
-    /// elsewhere: the page then shows a code to type here.
-    public static func returnURL(origin: String, domains: PasskeyDomains) -> URL? {
-        guard let url = URL(string: origin), url.scheme?.lowercased() == "https", let host = url.host(), url.port == nil,
-              domains.covers(host)
-        else { return nil }
-        return URL(string: "https://\(host.lowercased())/")
-    }
 }

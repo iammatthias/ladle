@@ -101,7 +101,7 @@ final class LinkRouteTests: XCTestCase {
     func testALinkWithOurStateContinuesOnlyFromTheServerItWentTo() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let proposals = Proposals()
-        let own = Proposal(scheme: .email, kind: .signIn, server: home.id, state: "q8Rz", expires: now.addingTimeInterval(60))
+        let own = Proposal(kind: .signIn, server: home.id, state: "q8Rz", expires: now.addingTimeInterval(60))
         proposals.remember(own, now: now)
         let back = try link("https://link.apron.chat/#server=wss://home.example/ws&token=Hk41&state=q8Rz")
         XCTAssertEqual(LinkRoute(back, records: [home], proposal: proposals.find(back.state, now: now)), .proposal(own, token: "Hk41"))

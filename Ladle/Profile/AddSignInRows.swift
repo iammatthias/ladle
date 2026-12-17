@@ -3,10 +3,10 @@ import AuthenticationServices
 import SwiftUI
 
 /// Ways back into the signed-in account, as apron-web's Profile sign-in rows: Add Passkey, Add
-/// Email (address, then the emailed code) and Add External Sign-In (the server's page, which
-/// comes back to add itself, or shows a code), each where the server signs in with it. Each is
-/// proposed and approved on the signed-in connection (§4.11.1); a link of no addition here never
-/// adds, it signs in.
+/// Email (address, then the emailed code) and an Add row for the server's sign-in page, one per
+/// `ext:auth_external` way (apron-web #341), each where the server signs in with it and by its
+/// label. Each is added on the signed-in connection (§4.11.1, §4.12.4); a link of no addition
+/// here never adds, it signs in.
 struct AddSignInRows: View {
     let session: ServerSession
     @State private var adding: Adding?
@@ -20,14 +20,13 @@ struct AddSignInRows: View {
     @State private var problem: String?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
+    /// An email being added: its address, then the emailed code.
     struct Adding: Equatable {
-        var scheme: ProposalScheme
         var email = ""
         var code = ""
         var codeSent = false
 
-        init(scheme: ProposalScheme, email: String = "", code: String = "", codeSent: Bool = false) {
-            self.scheme = scheme
+        init(email: String = "", code: String = "", codeSent: Bool = false) {
             self.email = email
             self.code = code
             self.codeSent = codeSent
@@ -49,12 +48,14 @@ struct AddSignInRows: View {
                 }
             }
             if offered.contains("email") {
-                Button("Add \(session.server?.labels["email"] ?? "Email")", systemImage: "envelope") { adding = Adding(scheme: .email) }
+                Button("Add \(session.server?.labels["email"] ?? "Email")", systemImage: "envelope") { adding = Adding() }
                     .disabled(busy || session.status != .signedIn)
             }
             if offered.contains("external") {
-                Button("Add External Sign-In", systemImage: "safari") { addExternal() }
-                    .disabled(busy || session.status != .signedIn)
+                ForEach(externalWays, id: \.self) { way in
+                    Button("Add \(way.label)", systemImage: "arrow.up.forward.app") { addExternal(prefer: way.id) }
+                        .disabled(busy || session.status != .signedIn)
+                }
             }
         } else if let form = adding {
             addForm(form)
@@ -66,9 +67,14 @@ struct AddSignInRows: View {
         }
     }
 
+    /// The server's ways (`ext:auth_external`), else its one page by its label.
+    private var externalWays: [ExternalOption] {
+        session.server?.externalOptions ?? [ExternalOption(id: "", label: session.server?.labels["external"] ?? "External Sign-In")]
+    }
+
     @ViewBuilder
     private func addForm(_ form: Adding) -> some View {
-        if form.scheme == .email, !form.codeSent {
+        if !form.codeSent {
             TextField("Email address to add", text: binding(\.email), prompt: Text("you@example.com"))
                 .keyboardType(.emailAddress)
                 .textContentType(.emailAddress)
@@ -77,18 +83,13 @@ struct AddSignInRows: View {
                 .onSubmit(proceed)
             Button("Send Code", action: proceed).disabled(busy || form.email.trimmingCharacters(in: .whitespaces).isEmpty)
         } else {
-            TextField(form.scheme == .email ? "Code from the email" : "Code from the sign-in page", text: binding(\.code), prompt: Text("Code"))
+            TextField("Code from the email", text: binding(\.code), prompt: Text("Code"))
                 .textContentType(.oneTimeCode)
-                .keyboardType(form.scheme == .email ? .numberPad : .asciiCapable)
+                .keyboardType(.numberPad)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit(proceed)
-            if form.scheme == .email {
-                Text("If the server can send to \(form.email), a code is on its way.").formFooter()
-            } else if let page = session.pendingAddition?.page {
-                Button("Open the Sign-In Page", systemImage: "safari") { Task { await open(page, returns: false) } }
-                Text("Sign in there, then enter the code it shows you.").formFooter()
-            }
+            Text("If the server can send to \(form.email), a code is on its way.").formFooter()
             Button("Add", action: proceed).disabled(busy || form.code.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         Button("Cancel", role: .cancel) { adding = nil }.disabled(busy)
@@ -106,6 +107,7 @@ struct AddSignInRows: View {
             defer { busy = false }
             do { try await work() } catch PasskeyError.cancelled {
                 problem = "Cancelled."
+            } catch AuthorizationError.declined {
             } catch {
                 problem = additionErrorText(error, scheme: scheme)
             }
@@ -122,41 +124,24 @@ struct AddSignInRows: View {
     private func proceed() {
         guard let form = adding, !busy else { return }
         run({
-            if form.scheme == .email, !form.codeSent {
-                _ = try await session.proposeAddition(.email, email: form.email)
+            if !form.codeSent {
+                try await session.proposeEmailAddition(form.email)
                 adding?.codeSent = true
             } else {
                 try await session.approveAddition(code: form.code)
                 adding = nil
-                notice = form.scheme == .email ? "Added \(form.email.trimmingCharacters(in: .whitespaces)) · sign in with it anywhere" : "Added · sign in with it anywhere"
+                notice = "Added \(form.email.trimmingCharacters(in: .whitespaces)) · sign in with it anywhere"
             }
-        }, scheme: form.scheme.rawValue)
+        }, scheme: "email")
     }
 
-    private func addExternal() {
+    /// The server's page for the way picked, whose code adds it to this account (§4.12.4).
+    private func addExternal(prefer: String) {
         run({
-            guard case .page(let page, let returns) = try await session.proposeAddition(.external) else { return }
-            if !returns { adding = Adding(scheme: .external, codeSent: true) }
-            await open(page, returns: returns)
+            let authorization = try await session.beginExternalAddition(prefer: prefer.isEmpty ? nil : prefer)
+            guard let returned = try await WebAuthorization.open(authorization.request, session: webAuthenticationSession) else { return }
+            try await session.finish(authorization, returnedTo: returned)
+            notice = "Added · sign in with it anywhere"
         }, scheme: "external")
-    }
-
-    /// The server's page; one that comes back with this addition's link adds it.
-    private func open(_ page: URL, returns: Bool) async {
-        do {
-            switch try await ExternalSignIn.open(page, returns: returns, origin: session.record.origin, proposals: session.proposals,
-                                                 session: webAuthenticationSession) {
-            case .link(let token, let proposal) where proposal.kind == .addition:
-                try await session.approveAddition(link: token, proposal: proposal)
-                adding = nil
-                notice = "Added · sign in with it anywhere"
-            case .link, .foreignLink:
-                problem = ExternalSignIn.foreignWords
-            case .closed:
-                break
-            }
-        } catch {
-            problem = additionErrorText(error, scheme: "external")
-        }
     }
 }

@@ -39,8 +39,6 @@ public final class ServerSession {
         case unsupported(capability: String)
         /// The result listed no `write_url` for an attachment (§4.8.3).
         case attachmentNotAccepted
-        /// An external proposal's `url` was not an `https` page, or `http` on a loopback host (§4.11.5).
-        case badSignInPage
         /// No addition is open on this connection for a code to approve (§4.11.1).
         case noAddition
     }
@@ -52,7 +50,8 @@ public final class ServerSession {
         /// A factor in [0.5, 1.5) applied to each backoff delay.
         public var jitter: @Sendable () -> Double
         public var makeRequestID: @Sendable () -> String
-        /// The unguessable `state` of an email or external proposal (§4.11.1).
+        /// An unguessable value: an email proposal's `state` (§4.11.1), and an authorization
+        /// request's `state` and PKCE verifier (§4.12.2).
         public var makeState: @Sendable () -> String
         public var agent: String
         /// `limit` of a history page that pages backward.
@@ -86,13 +85,15 @@ public final class ServerSession {
         public var writeLiveText: LiveTextWrite
         /// How long a new connection may take to bring its `server` frame. Real time, not `sleep`.
         public var opening: OpeningTimes
+        /// What Ladle sends a sign-in page as itself (§4.12.2).
+        public var authorizationClient: AuthorizationClient
 
         public init(
             makeTransport: @escaping @Sendable (ServerRecord) -> any FrameTransport,
             sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
             jitter: @escaping @Sendable () -> Double = { Double.random(in: 0.5 ..< 1.5) },
             makeRequestID: @escaping @Sendable () -> String = { UUID().uuidString },
-            makeState: @escaping @Sendable () -> String = { UUID().uuidString + UUID().uuidString },
+            makeState: @escaping @Sendable () -> String = { Base64URL.encode(Data((0 ..< 32).map { _ in UInt8.random(in: .min ... .max) })) },
             agent: String = "ladle-ios/0.1",
             pageSize: Int = 50,
             stableAfter: Duration = .seconds(30),
@@ -107,9 +108,11 @@ public final class ServerSession {
             passkeyDomains: PasskeyDomains = .app,
             readLiveText: @escaping LiveTextRead = LiveTextFetch.live,
             writeLiveText: @escaping LiveTextWrite = LiveTextWriter.live,
-            opening: OpeningTimes = OpeningTimes()
+            opening: OpeningTimes = OpeningTimes(),
+            authorizationClient: AuthorizationClient = .ladle
         ) {
             self.opening = opening
+            self.authorizationClient = authorizationClient
             self.readLiveText = readLiveText
             self.writeLiveText = writeLiveText
             self.passkeyDomains = passkeyDomains
@@ -330,15 +333,13 @@ public final class ServerSession {
     private var runTask: Task<Void, Never>?
     /// Counts `start` and `suspend` calls, so a suspend that a start overtook keeps the connection.
     @ObservationIgnored var suspensions = 0
-    /// The email and external proposals this device made, by `state`, shared by every session.
+    /// The email proposals this device made, by `state`, shared by every session.
     public let proposals: Proposals
     /// The account whose saved token the server refused, until the next sign-in: a passkey
     /// account then signs back in with a tap (`passkeyHold`), as apron-web holds the session.
     public internal(set) var heldAccount: ServerRecord.Account?
     /// An addition proposed on this connection (§4.11.1), which only it can approve with a code.
     public internal(set) var pendingAddition: PendingAddition?
-    /// The page of an external proposal that shows a code, while the proposing connection lasts.
-    public internal(set) var pendingPage: URL?
     @ObservationIgnored var pendingProposalState: String?
 
     public init(record: ServerRecord, tokens: any TokenStore, positions: any ReadPositionStore = InMemoryReadPositionStore(),
@@ -503,7 +504,6 @@ public final class ServerSession {
             await connection.close()
             if self.connection === connection { self.connection = nil }
             pendingEmail = nil
-            pendingPage = nil
             pendingAddition = nil
             clearTyping()
             for roomID in histories.keys {
@@ -663,9 +663,9 @@ public final class ServerSession {
         // (§4.5), which may be applied before this function sees the result.
         if method.authenticates { resetMutes() }
         let state = environment.makeState()
-        if let scheme = method.proposal {
+        if method.proposes {
             // Remembered before it goes out: its link may come back before its result does.
-            proposals.remember(Proposal(scheme: scheme, kind: .signIn, server: record.id, state: state,
+            proposals.remember(Proposal(kind: .signIn, server: record.id, state: state,
                                         email: { if case .emailProposal(let address) = method { address } else { nil } }(),
                                         expires: environment.now().addingTimeInterval(Proposals.lifetime)), now: environment.now())
         }
@@ -678,7 +678,7 @@ public final class ServerSession {
             result = try await auth.value
         } catch {
             status = before
-            if method.proposal != nil { proposals.forget(state) }
+            if method.proposes { proposals.forget(state) }
             // A guest sign-in unanswered, or failing on the server's side, may still take hold on
             // that connection later: it is given up, and the next sign-in has its own (apron-web #223).
             if case .guest = method, error as? Connection.Failure == .timedOut || (error as? RPCError)?.code == RPCError.Code.internalError {
@@ -693,14 +693,8 @@ public final class ServerSession {
                 pendingEmail = address
                 pendingProposalState = state
                 return .codeSent(to: address)
-            case .externalProposal(let returnURL):
-                guard let page = result["url"]?.stringValue.flatMap(URL.init(string:)), SignInPage.accepts(page) else {
-                    proposals.forget(state)
-                    throw Failure.badSignInPage
-                }
-                pendingProposalState = state
-                if returnURL == nil { pendingPage = page }
-                return .page(page, returns: returnURL != nil)
+            case .externalBegin:
+                return .authorize(try authorization(result, for: .signIn))
             default:
                 throw Failure.notSignedIn
             }
@@ -717,7 +711,7 @@ public final class ServerSession {
     /// The `state` of the proposal a code or link approved (§4.11.1: approval uses it up).
     private func usedProposalState(_ method: SignIn, state: String) -> String? {
         switch method {
-        case .emailCode, .externalCode: pendingProposalState
+        case .emailCode: pendingProposalState
         default: nil
         }
     }
@@ -754,7 +748,6 @@ public final class ServerSession {
         earlyCursors.merge(takeReadCursors(of: identity.userID)) { max($0, $1) }
         for (roomID, read) in earlyCursors.sorted(by: { codePointLess($0.key, $1.key) }) { advanceCursor(roomID, to: read) }
         pendingEmail = nil
-        pendingPage = nil
         pendingProposalState = nil
         signInNeeded = nil
         heldAccount = nil

@@ -99,13 +99,6 @@ final class PasskeysTests: XCTestCase {
         XCTAssertFalse(PasskeyDomains("example.org").covers(server: URL(string: "wss://server.apron.chat/")!))
     }
 
-    func testAReturnedPageGivesItsTokenAndState() {
-        XCTAssertEqual(SignInFragment(URL(string: "https://home.example/#token=Hk41x9&state=q8Rz&server=wss%3A%2F%2Fhome.example%2Fws")!),
-                       SignInFragment(token: "Hk41x9", state: "q8Rz"))
-        XCTAssertNil(SignInFragment(URL(string: "https://home.example/#state=q8Rz")!))
-        XCTAssertNil(SignInFragment(URL(string: "https://home.example/")!))
-    }
-
     func testARegistrationGoesAsWebAuthnJSON() {
         let credential = PasskeyCredential.registration(id: Data([0xFB, 0xFF]), clientDataJSON: Data("{}".utf8),
                                                         attestationObject: Data([0xA0]), attachment: .platform)
@@ -155,7 +148,8 @@ final class SignInLinksTests: XCTestCase {
     func testTheNudgeSuggestsWhatTheServerSignsInWithUntilTheAccountHasOne() {
         XCTAssertEqual(WayBack.suggested(auth: ["webauthn", "email", "token"], methods: ["token"]), [.webauthn, .email])
         XCTAssertNil(WayBack.suggested(auth: ["webauthn", "email", "token"], methods: ["token", "email"]))
-        XCTAssertNil(WayBack.suggested(auth: ["email", "token"], methods: ["link"]), "a link is an email or external sign-in")
+        XCTAssertNil(WayBack.suggested(auth: ["email", "token"], methods: ["link"]), "a link is an email sign-in")
+        XCTAssertEqual(WayBack.suggested(auth: ["external", "token"], methods: ["link"]), [.external], "an external sign-in comes back with no link")
         XCTAssertEqual(WayBack.suggested(auth: ["webauthn", "token"], methods: ["link"]), [.webauthn])
         XCTAssertNil(WayBack.suggested(auth: ["token", "guest"], methods: ["token"]), "nothing to add")
         XCTAssertEqual(WayBack.words([.webauthn, .email, .external]), "a passkey, an email or an external sign-in")
@@ -167,7 +161,7 @@ final class SignInLinksTests: XCTestCase {
     func testProposalsAreKeptOnDiskForAnHour() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "proposals-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let proposal = Proposal(scheme: .email, kind: .addition, server: home.id, state: "q8Rz", email: "ada@example.com", account: "ada",
+        let proposal = Proposal(kind: .addition, server: home.id, state: "q8Rz", email: "ada@example.com", account: "ada",
                                 expires: now.addingTimeInterval(Proposals.lifetime))
         Proposals(directory: directory).remember(proposal, now: now)
         let reread = Proposals(directory: directory)
@@ -182,33 +176,17 @@ final class SignInLinksTests: XCTestCase {
     func testOnlyEightProposalsAreKept() {
         let proposals = Proposals()
         for index in 0 ..< 9 {
-            proposals.remember(Proposal(scheme: .external, kind: .signIn, server: home.id, state: "s\(index)", expires: now.addingTimeInterval(60)), now: now)
+            proposals.remember(Proposal(kind: .signIn, server: home.id, state: "s\(index)", expires: now.addingTimeInterval(60)), now: now)
         }
         XCTAssertNil(proposals.find("s0", now: now))
         XCTAssertNotNil(proposals.find("s8", now: now))
     }
 
-    func testASignInPageMustBeHTTPSOrLoopbackHTTP() {
-        XCTAssertTrue(SignInPage.accepts(URL(string: "https://chat.example/sso?p=Qm7x")!))
-        XCTAssertTrue(SignInPage.accepts(URL(string: "http://127.0.0.1:8080/sso")!))
-        XCTAssertFalse(SignInPage.accepts(URL(string: "http://chat.example/sso")!))
-        XCTAssertFalse(SignInPage.accepts(URL(string: "javascript:alert(1)")!))
-    }
-
-    func testThePageReturnsOnlyToAnAssociatedOrigin() {
-        XCTAssertEqual(SignInPage.returnURL(origin: "https://home.example", domains: PasskeyDomains("home.example")), URL(string: "https://home.example/"))
-        XCTAssertNil(SignInPage.returnURL(origin: "https://home.example", domains: .none))
-        XCTAssertNil(SignInPage.returnURL(origin: "https://home.example:8443", domains: PasskeyDomains("home.example")))
-    }
-
-    func testExternalSignInParams() {
-        XCTAssertEqual(SignIn.externalProposal(returnURL: URL(string: "https://home.example/")).params(agent: "a", state: "q8Rz").serialized(),
-                       #"{"agent":"a","return_url":"https://home.example/","scheme":"external","state":"q8Rz"}"#)
+    func testLinkSignInParams() {
         XCTAssertEqual(SignIn.link("Hk41").params(agent: "a", state: "x").serialized(), #"{"agent":"a","scheme":"token","token":"Hk41"}"#)
         XCTAssertEqual(SignIn.link("Hk41").method, "link")
         XCTAssertEqual(SignIn.link("Hk41").presentedToken, "Hk41", "kept when the result carries no token (§3.2.1)")
-        XCTAssertEqual(SignIn.ownLink("Hk41", scheme: .external).params(agent: "a", state: "x").serialized(),
-                       #"{"agent":"a","scheme":"external","token":"Hk41"}"#)
+        XCTAssertEqual(SignIn.ownLink("Hk41").params(agent: "a", state: "x").serialized(), #"{"agent":"a","scheme":"email","token":"Hk41"}"#)
     }
 
     func testTheConnectSheetOffersPasskeyAndExternalInTheServersOrder() throws {
@@ -223,11 +201,10 @@ final class SignInLinksTests: XCTestCase {
         XCTAssertEqual(form.passkeyAction(offered: signInOnly), .login, "passkeys here only sign in")
         form.method = .external
         XCTAssertEqual(form.submitLabel(pendingEmail: nil), "Continue")
-        XCTAssertEqual(form.signIn(pendingEmail: nil, returnURL: nil), .externalProposal(returnURL: nil))
-        let page = URL(string: "https://home.example/sso")!
-        XCTAssertFalse(form.canSubmit(pendingEmail: nil, pendingPage: page), "the page's code first")
-        form.code = " Qm7x-42 "
-        XCTAssertEqual(form.signIn(pendingEmail: nil, pendingPage: page), .externalCode("Qm7x-42"))
+        XCTAssertTrue(form.canSubmit(pendingEmail: nil))
+        XCTAssertEqual(form.signIn(pendingEmail: nil), .externalBegin(prefer: nil))
+        form.externalOption = "github"
+        XCTAssertEqual(form.signIn(pendingEmail: nil), .externalBegin(prefer: "github"))
     }
 
     func testAnAccountSavedBeforeAdditionsLoads() throws {

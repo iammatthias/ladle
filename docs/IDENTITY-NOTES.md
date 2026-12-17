@@ -29,41 +29,56 @@ confirmed it on macOS: aprond admits an upgrade with no `Origin`, and refused
 
 Also email with a typed code (§4.11), passkeys and the server's own sign-in page:
 
-- External sign-in (§4.11.5) opens the server's page in `ASWebAuthenticationSession`, through
-  SwiftUI's `webAuthenticationSession` (`Servers/ExternalSignIn.swift`). The proposal's
-  `return_url` is the record's origin (`SignInPage.returnURL`), and only where that host is one of
-  the build's associated domains, since the session's `.https(host:path:)` callback requires "a
-  member of a domain associated with the app" (the symbol's documentation, iOS 17.4); it does not
-  say which service, and only `webcredentials` entries are added. link.apron.chat cannot be the
-  return: its association file lists another team's app under `applinks` only (fetched
-  2026-10-31). Elsewhere the proposal has no `return_url`, the page shows a code, the session
-  stays open (a callback scheme that never fires) until the user closes it, and the code goes in
-  the form on the proposing connection. A page `url` other than `https`, or `http` on a loopback
-  host, is refused before anything opens. Apple's documentation for the session
+- External sign-in (§4.12) is the spec's OAuth 2.1 profile (`Kit/Authorization.swift`,
+  `Kit/ServerSession+Authorization.swift`, `Servers/WebAuthorization.swift`). The begin
+  (`scheme: external`, with `ext.auth_external.prefer` for the way picked) returns `external.url`.
+  Ladle adds `response_type=code`, `client_id=app.ladle.ios`, `redirect_uri=app.ladle.ios:/signed-in`,
+  a PKCE `S256` challenge, a fresh `state`, and `resource`, the server's origin worked out from the
+  record's address (§4.12.1), to the page's own query, which it keeps byte for byte (recipe
+  `native_passkeys.md` step 5). The page opens in `ASWebAuthenticationSession` through SwiftUI's
+  `webAuthenticationSession`, with the callback `.customScheme("app.ladle.ios")`. The redirect is
+  a scheme with a `.`, since §4.12.3 lets a server refuse any other (the old `ladle-signin` had
+  none); a custom-scheme callback needs no Info.plist URL type, as the session catches it itself.
+  The answer is checked in order: `state` must be this request's, `error=access_denied` is a quiet
+  cancel and any other `error` a failure, and an `iss` that is present must equal `external.issuer`,
+  else the server's origin (RFC 9207). An answer without `iss` is taken: `state` already ties it to
+  this request, and apron-web skips the check. The code is redeemed with `code`, `code_verifier`,
+  `redirect_uri` and `client_id`. A sign-in redeems on a connection not signed in, a new one where
+  the begin's closed; an addition only where its account is still signed in, since elsewhere the
+  code would sign in rather than add. The verifier and `state` stay in memory. A page `url` other
+  than `https`, or `http` on a loopback host, is refused before anything opens. A token from a code
+  signs in from any origin (§4.12.4), so `ServerRecord.origin` does not matter for it. Apple's
+  documentation for the session
   (https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)
   says nothing about passkeys or WebAuthn inside it; an Apple engineer's forum reply
   (https://developer.apple.com/forums/thread/738229) points third-party sign-in at the session,
   which is suggestive, not documentation. No reference server offers `external` (aprond answers
-  `unsupported`), so the flow is unit-tested against a scripted server only.
-- Proposals (`Proposals.swift`, as apron-web's `proposals.ts`): every email and external proposal,
-  sign-in or addition, is remembered by its `state` in `proposals.json` beside `servers.json`,
-  8 at most, for an hour, before it is sent. A sign-in link with that `state` continues it on the
-  proposal's server whatever `server` it names (`LinkRoute.proposal`); any other sign-in link for
-  a saved server opens `SignInLinkPrompt`'s dialog (`App/SignInLinkDialog.swift`: Sign In, and
-  Add It where an account is signed in there), and presents its token as `token`.
-- Additions (§4.11.1, §4.11.3, `ServerSession+SignInWays.swift`): Add Email and Add External
-  Sign-In propose on the signed-in connection, which alone takes the code; Add Passkey registers
-  on it. `ServerRecord.Account.added` keeps what was added on this device, and `wayBack` is
-  apron-web's nudge (§3.2.1's SHOULD): the profile bar's "Add a sign-in" and the Sign-in section's
-  line.
+  `unsupported`), so the flow is tested against a scripted server only. Not tried on a device:
+  the session's prompt and its return to `app.ladle.ios:`.
+- Proposals (`Proposals.swift`, as apron-web's `proposals.ts`): every email proposal, sign-in or
+  addition, is remembered by its `state` in `proposals.json` beside `servers.json`, 8 at most,
+  for an hour, before it is sent. A sign-in link with that `state` continues it only when its
+  `server` is the address the proposal went to (§4.11.2, `LinkRoute.proposal`), and is dropped
+  otherwise (`LinkRoute.dropped`); any other sign-in link for a saved server opens
+  `SignInLinkPrompt`'s dialog (`App/SignInLinkDialog.swift`: Sign In, and Add It where an account
+  is signed in there), and presents its token as `token`.
+- A token goes only to the address it came from (§3.2.1): changing a saved record's address
+  forgets its token and account before it reconnects (`ServerSession.update`).
+- Additions (§4.11.1, §4.11.3, §4.12.4, `ServerSession+SignInWays.swift`,
+  `ServerSession+Authorization.swift`): Add Email proposes on the signed-in connection, which
+  alone takes the code; an Add row for each of the server's external ways begins there and
+  redeems there; Add Passkey registers on it. `ServerRecord.Account.added` keeps what was added on
+  this device, and `wayBack` is apron-web's nudge (§3.2.1's SHOULD): the profile bar's "Add a
+  sign-in" and the Sign-in section's line.
 - Native passkeys with `ASAuthorizationPlatformPublicKeyCredentialProvider` for the owner's own
   domains (`Passkeys.swift`, `ServerSession.usePasskey`, `Servers/PlatformPasskeys.swift`). Both
   steps go on one connection; `register` on a signed-out connection joins as a guest first, since
   aprond refuses it otherwise ("Sign in as a guest before adding a passkey") and makes a guest's
   registration a new account under a new `user_id`. Before the system sheet opens:
   apron-web's RP ID check (#183, `PasskeyChallenge`: the RP ID is `rp.id` when registering and
-  `rpId` when signing in, else the server's host; it must be the host or a domain the host is
-  under), then the build's associated domains (`PasskeyDomains`, from the Info.plist key
+  `rpId` when signing in, and options without one are refused (§4.10); it must be the host, or a
+  domain the host is under that is not a public suffix, by `PublicSuffix`'s rule and short list,
+  since Apple has no public suffix API), then the build's associated domains (`PasskeyDomains`, from the Info.plist key
   `LadlePasskeyDomains`, since entitlements can't be read at run time), then the record's origin
   must be `https://<rpID>`: aprond binds the ceremony and its token to the connection's `Origin`
   (`with_registration_origin(c.origin)`), and the platform signs `https://<rpID>`. A held session
@@ -109,5 +124,4 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
     entitlements and the Info.plist key expands.
   - Needs a device: that the sheet appears and the platform's `clientDataJSON` origin is
     `https://<rpID>` (the forum reply above); that the association is picked up from the
-    owner's server (Apple's CDN caches the file); `ASWebAuthenticationSession`'s `.https`
-    callback with a `webcredentials` domain; and the cross-device (QR) passkey path.
+    owner's server (Apple's CDN caches the file); and the cross-device (QR) passkey path.

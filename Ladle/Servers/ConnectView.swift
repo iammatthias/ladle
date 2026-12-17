@@ -131,8 +131,8 @@ struct ConnectView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if working { ProgressView() } else {
-                        Button(form.submitLabel(pendingEmail: pendingEmail, pendingPage: pendingPage, offered: greeter?.server)) { submit() }
-                            .disabled(!form.canSubmit(pendingEmail: pendingEmail, pendingPage: pendingPage) || (form.method == .passkey && !passkeysUsable))
+                        Button(form.submitLabel(pendingEmail: pendingEmail, offered: greeter?.server)) { submit() }
+                            .disabled(!form.canSubmit(pendingEmail: pendingEmail) || (form.method == .passkey && !passkeysUsable))
                             .fontWeight(.semibold)
                     }
                 }
@@ -275,28 +275,13 @@ struct ConnectView: View {
         }
     }
 
-    /// External, as apron-web's: the server's own sign-in page (such as single sign-on), in a
-    /// browser sheet; a page that can't bring you back here shows a code to enter.
-    @ViewBuilder
+    /// External, as apron-web's: the server's own sign-in page (such as single sign-on) in a
+    /// browser sheet, which brings you back here signed in (§4.12).
     private var externalFields: some View {
-        if let page = pendingPage {
-            field("Code") {
-                TextField("", text: $form.code, prompt: Text("From the sign-in page").foregroundStyle(Palette.inkMuted))
-                    .apText(.field, mono: true)
-                    .textContentType(.oneTimeCode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } hint: {
-                Text("Sign in on the server's page, then enter the code it shows you. Keep this sheet open until you do.")
-                Button("Open the Sign-In Page", systemImage: "safari") { Task { await openPage(page, returns: false) } }
-                    .buttonStyle(GhostButtonStyle(tone: Palette.accent))
-            }
-        } else {
-            let use = ConnectForm.use(of: .external, offered: greeter?.server)
-            let does = use.signIn && !use.signUp ? "Signs in to an account you have" : use.signUp && !use.signIn ? "Creates an account" : "Signs in"
-            Text("\(does) on the server’s own sign-in page (such as single sign-on), which then brings you back here.")
-                .apText(.sm).foregroundStyle(Palette.inkMuted)
-        }
+        let use = ConnectForm.use(of: .external, offered: greeter?.server)
+        let does = use.signIn && !use.signUp ? "Signs in to an account you have" : use.signUp && !use.signIn ? "Creates an account" : "Signs in"
+        return Text("\(does) on the server’s own sign-in page (such as single sign-on), which then brings you back here.")
+            .apText(.sm).foregroundStyle(Palette.inkMuted)
     }
 
     /// The two ways to add a server: scan a sign-in QR code, which fills in the server and the
@@ -388,9 +373,6 @@ struct ConnectView: View {
     /// The address a code was sent to, while the sheet waits for it.
     private var pendingEmail: String? { (session ?? existing)?.pendingEmail }
 
-    /// An external sign-in page that shows a code, while the sheet waits for it.
-    private var pendingPage: URL? { (session ?? existing)?.pendingPage }
-
     /// The session whose server frame the sheet shows: the one connecting, the saved record's,
     /// or the sibling account's while another account is added.
     private var greeter: ServerSession? { session ?? existing ?? like.flatMap { store.session(for: $0.id) } }
@@ -429,8 +411,7 @@ struct ConnectView: View {
                     try await session.usePasskey(action, name: action == .register ? form.displayName : nil, with: PlatformPasskeys())
                     return finish(session)
                 }
-                let returnURL = SignInPage.returnURL(origin: session.record.origin, domains: .app)
-                guard let signIn = form.signIn(pendingEmail: session.pendingEmail, pendingPage: session.pendingPage, returnURL: returnURL) else { return }
+                guard let signIn = form.signIn(pendingEmail: session.pendingEmail) else { return }
                 // A pasted link with this device's own `state` continues that proposal, only from
                 // the server it went to (§4.11.2).
                 if case .token = signIn, let link = form.pastedLink {
@@ -447,40 +428,29 @@ struct ConnectView: View {
                 }
                 switch try await session.signIn(signIn) {
                 case .signedIn: finish(session)
-                case .page(let page, let returns): await openPage(page, returns: returns)
+                case .authorize(let authorization): try await authorize(authorization, on: session)
                 case .codeSent: break
                 }
             } catch PasskeyError.cancelled where form.passkeyAction(offered: session.server) == .login
                 && ConnectForm.use(of: .passkey, offered: session.server).signUp {
                 error = "Cancelled. No passkey for this server? Choose Create Account."
+            } catch AuthorizationError.declined {
             } catch {
                 self.error = errorText(error)
             }
         }
     }
 
+    /// The server's page, then the code it came back with; closing the page changes nothing.
+    private func authorize(_ authorization: Authorization, on session: ServerSession) async throws {
+        guard let returned = try await WebAuthorization.open(authorization.request, session: webAuthenticationSession) else { return }
+        try await session.finish(authorization, returnedTo: returned)
+        finish(session)
+    }
+
     private func finish(_ session: ServerSession) {
         onSignedIn(session.record.id)
         dismiss()
-    }
-
-    /// Opens the server's sign-in page; a page that comes back with this device's link signs in.
-    private func openPage(_ page: URL, returns: Bool) async {
-        guard let session = greeter else { return }
-        do {
-            switch try await ExternalSignIn.open(page, returns: returns, origin: session.record.origin, proposals: store.proposals,
-                                                 session: webAuthenticationSession) {
-            case .link(let token, let proposal) where proposal.kind == .signIn && proposal.server == session.record.id:
-                try await session.signIn(link: token, proposal: proposal)
-                finish(session)
-            case .link, .foreignLink:
-                error = ExternalSignIn.foreignWords
-            case .closed:
-                break
-            }
-        } catch {
-            self.error = errorText(error)
-        }
     }
 }
 

@@ -132,25 +132,23 @@ public struct ConnectForm: Sendable {
     /// An `apron_join_` token: it creates an account, named as the user asks.
     public var isSignUpInvite: Bool { TokenPayload(parsing: token).map { SignIn.isSignUpInvite($0.token) } ?? false }
 
-    /// The submit button's word, with `pendingEmail` the address a code was sent to and
-    /// `pendingPage` an external sign-in page that shows a code.
-    public func submitLabel(pendingEmail: String?, pendingPage: URL? = nil, offered server: ServerInfo? = nil) -> String {
+    /// The submit button's word, with `pendingEmail` the address a code was sent to.
+    public func submitLabel(pendingEmail: String?, offered server: ServerInfo? = nil) -> String {
         switch method {
         case .email where pendingEmail == nil: "Send Code"
         case .token where isSignUpInvite: "Create Account"
         case .passkey: passkeyAction(offered: server) == .register ? "Create Account" : "Sign In"
-        case .external where pendingPage == nil: "Continue"
+        case .external: "Continue"
         default: record == nil ? "Connect" : "Sign In"
         }
     }
 
-    public func canSubmit(pendingEmail: String?, pendingPage: URL? = nil) -> Bool {
+    public func canSubmit(pendingEmail: String?) -> Bool {
         guard url != nil else { return false }
         switch method {
         case .token: return TokenPayload(parsing: token) != nil
         case .email: return pendingEmail == nil ? email.contains("@") : !code.isEmpty
-        case .external: return pendingPage == nil || !code.isEmpty
-        case .passkey, .guest: return true
+        case .passkey, .guest, .external: return true
         }
     }
 
@@ -196,17 +194,14 @@ public struct ConnectForm: Sendable {
     }
 
     /// The `auth` to send. With `pendingEmail`, the email method sends the code, or the link
-    /// from the email when that was pasted.
-    /// The external method proposes with `returnURL` (`SignInPage.returnURL`), then, where the
-    /// page shows a code (`pendingPage`), sends it. A passkey is a ceremony, not one `auth`: nil.
-    public func signIn(pendingEmail: String?, pendingPage: URL? = nil, returnURL: URL? = nil) -> SignIn? {
+    /// from the email when that was pasted. The external method begins, by the way picked
+    /// (`ext:auth_external`). A passkey is a ceremony, not one `auth`: nil.
+    public func signIn(pendingEmail: String?) -> SignIn? {
         switch method {
         case .passkey:
             return nil
         case .external:
-            if pendingPage == nil { return .externalProposal(returnURL: returnURL) }
-            if let payload = TokenPayload(parsing: code), code.contains("token=") { return .token(payload.token) }
-            return .externalCode(code.trimmingCharacters(in: .whitespaces))
+            return .externalBegin(prefer: externalOption)
         case .token:
             guard let payload = TokenPayload(parsing: token) else { return nil }
             return SignIn.isSignUpInvite(payload.token) ? .signUp(invite: payload.token, name: accountName) : .token(payload.token)

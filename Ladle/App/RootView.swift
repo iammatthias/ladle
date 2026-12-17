@@ -142,7 +142,7 @@ struct RootView: View {
                         try await session.signIn(link: token, proposal: proposal)
                     }
                 } catch {
-                    linkOutcome = proposal.kind == .addition ? additionErrorText(error, scheme: proposal.scheme.rawValue) : errorText(error)
+                    linkOutcome = proposal.kind == .addition ? additionErrorText(error, scheme: "email") : errorText(error)
                 }
             }
         case .dropped(let words):
