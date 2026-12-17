@@ -21,6 +21,7 @@ struct ConnectView: View {
     /// the app never does.
     var startMethod: ConnectForm.Method?
     var startPasskeyMode = PasskeyAction.login
+    var startPasskeyOffer: PasskeyPageRoute?
     /// Called with the server's id once a sign-in succeeds, just before the sheet closes.
     var onSignedIn: (UUID) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
@@ -32,6 +33,8 @@ struct ConnectView: View {
     @State private var error: String?
     @State private var session: ServerSession?
     @State private var showsOrigin = false
+    /// The server's passkey page, offered after a passkey ceremony here found none (§4.10.1).
+    @State private var passkeyOffer: PasskeyPageRoute?
 
     var body: some View {
         NavigationStack {
@@ -132,7 +135,7 @@ struct ConnectView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     if working { ProgressView() } else {
                         Button(form.submitLabel(pendingEmail: pendingEmail, offered: greeter?.server)) { submit() }
-                            .disabled(!form.canSubmit(pendingEmail: pendingEmail) || (form.method == .passkey && !passkeysUsable))
+                            .disabled(!form.canSubmit(pendingEmail: pendingEmail))
                             .fontWeight(.semibold)
                     }
                 }
@@ -151,6 +154,7 @@ struct ConnectView: View {
                 if existing?.passkeyHold == true { form.method = .passkey }
                 if let startMethod { form.method = startMethod }
                 form.passkeyMode = startPasskeyMode
+                passkeyOffer = startPasskeyOffer
             }
             .onChange(of: methods) { _, offered in form.offer(offered) }
         }
@@ -231,47 +235,48 @@ struct ConnectView: View {
     }
 
     /// Passkey, as apron-web's: Sign In or Create Account where passkeys do both here (never
-    /// guessed), the display name a new account and its passkey take, and why a server whose
-    /// domain this build is not associated with can't use them here, with the web client to
-    /// sign in instead.
+    /// guessed), the display name a new account and its passkey take, and, for a server whose
+    /// domain this build is not associated with, that its passkey page is where they go, with
+    /// the web client to sign in where it has none.
     @ViewBuilder
     private var passkeyFields: some View {
         let use = ConnectForm.use(of: .passkey, offered: greeter?.server)
         let action = form.passkeyAction(offered: greeter?.server)
-        if !passkeysUsable, let url = form.url {
+        if let passkeyOffer {
+            PasskeyPageOffer(route: passkeyOffer) { tryPasskeyPage(passkeyOffer) }
+        } else if !passkeysUsable, let url = form.url {
             Callout {
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                    Text(PasskeyDomains.unavailableWords(for: url.host() ?? url.absoluteString)).apText(.ui)
+                    Text(PasskeyDomains.pageFirstWords(for: url.host() ?? url.absoluteString, action: action)).apText(.ui)
                     if let web = URL(string: form.origin.isEmpty ? ServerRecord.defaultOrigin(for: url) : form.origin), web.scheme == "https" {
                         Button("Open \(web.host() ?? web.absoluteString) in Safari", systemImage: "safari") { openURL(web) }
                             .buttonStyle(GhostButtonStyle(tone: Palette.accent))
                     }
                 }
             }
-        } else {
-            if use.signIn, use.signUp {
-                Picker("Passkey", selection: $form.passkeyMode) {
-                    Text("Sign In").tag(PasskeyAction.login)
-                    Text("Create Account").tag(PasskeyAction.register)
-                }
-                .pickerStyle(.segmented)
-                .frame(minHeight: Tokens.Size.touchTarget)
+        }
+        if use.signIn, use.signUp {
+            Picker("Passkey", selection: $form.passkeyMode) {
+                Text("Sign In").tag(PasskeyAction.login)
+                Text("Create Account").tag(PasskeyAction.register)
             }
-            if action == .register {
-                field("Display name") {
-                    TextField("", text: $form.displayName, prompt: Text("How others see you").foregroundStyle(Palette.inkMuted))
-                        .apText(.field)
-                        .textContentType(.name)
-                } hint: {
-                    Text(greeter?.isGuest == true && greeter?.status == .signedIn
-                         ? "Connected as a guest. Creating an account keeps this identity and saves a new passkey for it on this device."
-                         : "Creates an account and saves a new passkey for it on this device. Your display name names both.")
-                }
-            } else {
-                Text("Your device lists the passkeys saved for this server: pick one to sign in to its account."
-                     + (use.signUp ? "" : " New here? Create an account another way first."))
-                    .apText(.sm).foregroundStyle(Palette.inkMuted)
+            .pickerStyle(.segmented)
+            .frame(minHeight: Tokens.Size.touchTarget)
+        }
+        if action == .register {
+            field("Display name") {
+                TextField("", text: $form.displayName, prompt: Text("How others see you").foregroundStyle(Palette.inkMuted))
+                    .apText(.field)
+                    .textContentType(.name)
+            } hint: {
+                Text(greeter?.isGuest == true && greeter?.status == .signedIn
+                     ? "Connected as a guest. Creating an account keeps this identity and saves a new passkey for it on this device."
+                     : "Creates an account and saves a new passkey for it on this device. Your display name names both.")
             }
+        } else if passkeysUsable {
+            Text("Your device lists the passkeys saved for this server: pick one to sign in to its account."
+                 + (use.signUp ? "" : " New here? Create an account another way first."))
+                .apText(.sm).foregroundStyle(Palette.inkMuted)
         }
     }
 
@@ -393,6 +398,7 @@ struct ConnectView: View {
         guard let url = form.url else { return }
         working = true
         error = nil
+        passkeyOffer = nil
         Task {
             defer { working = false }
             let session = await store.save(form.saved(at: url))
@@ -431,6 +437,10 @@ struct ConnectView: View {
                 case .authorize(let authorization): try await authorize(authorization, on: session)
                 case .codeSent: break
                 }
+            } catch PasskeyPageRoute.needed(let authorization) {
+                do { try await authorize(authorization, on: session) } catch AuthorizationError.declined {} catch { self.error = errorText(error) }
+            } catch let route as PasskeyPageRoute {
+                passkeyOffer = route
             } catch PasskeyError.cancelled where form.passkeyAction(offered: session.server) == .login
                 && ConnectForm.use(of: .passkey, offered: session.server).signUp {
                 error = "Cancelled. No passkey for this server? Choose Create Account."
@@ -446,6 +456,23 @@ struct ConnectView: View {
         guard let returned = try await WebAuthorization.open(authorization.request, session: webAuthenticationSession) else { return }
         try await session.finish(authorization, returnedTo: returned)
         finish(session)
+    }
+
+    /// The passkey page an offer named, from the user's tap.
+    private func tryPasskeyPage(_ route: PasskeyPageRoute) {
+        guard let session else { return }
+        working = true
+        error = nil
+        Task {
+            defer { working = false }
+            do {
+                try await authorize(route.authorization, on: session)
+                passkeyOffer = nil
+            } catch AuthorizationError.declined {
+            } catch {
+                self.error = errorText(error)
+            }
+        }
     }
 
     private func finish(_ session: ServerSession) {

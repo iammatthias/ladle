@@ -198,6 +198,7 @@ public final class SessionStore {
     private func accountChanged(_ record: ServerRecord) {
         guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
         records[index].account = record.account
+        records[index].passkeyPageSince = record.passkeyPageSince
         save()
     }
 

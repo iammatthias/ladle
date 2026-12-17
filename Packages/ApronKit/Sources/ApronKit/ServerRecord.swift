@@ -19,6 +19,9 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
     /// The relying party ID for native passkeys, when this server is an associated domain.
     public var rpID: String?
     public var account: Account?
+    /// When a passkey sign-in first worked on the server's passkey page here (§4.10.1), so the
+    /// next one goes straight there (`ServerSession.passkeyPageRemembered`).
+    public var passkeyPageSince: Date?
 
     public struct Account: Codable, Hashable, Sendable {
         public var userID: String
@@ -66,6 +69,7 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
         origin = try container.decodeIfPresent(String.self, forKey: .origin) ?? Self.defaultOrigin(for: url)
         rpID = try container.decodeIfPresent(String.self, forKey: .rpID)
         account = try container.decodeIfPresent(Account.self, forKey: .account)
+        passkeyPageSince = try container.decodeIfPresent(Date.self, forKey: .passkeyPageSince)
     }
 
     public static func defaultLabel(for url: URL) -> String {

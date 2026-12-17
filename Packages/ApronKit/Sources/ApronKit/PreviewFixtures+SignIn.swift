@@ -19,6 +19,14 @@ extension PreviewFixtures {
         "ext": ["auth_external": ["options": [["id": "github", "label": "GitHub"], ["id": "bluesky", "label": "Bluesky"]]]],
     ]
 
+    /// The offer after the passkey sheet found none: the owner server's passkey page (§4.10.1).
+    public static var passkeyOffer: PasskeyPageRoute {
+        let request = try! AuthorizationRequest(external: External(url: URL(string: PreviewServer.passkeyPage)!), server: ownerURL,
+                                           client: .ladle, state: "preview", verifier: "preview",
+                                           hints: AuthorizationHints(rpIDLast: "owner.example"))
+        return .offered(Authorization(purpose: .passkey(.login, account: nil, since: nil), request: request), refusal: nil)
+    }
+
     private static var owner: PreviewServer.Script {
         PreviewServer.Script(greeting: ownerGreeting, you: ["user_id": "sam", "name": "Sam"],
                              roomList: ["joined": [["room_id": "general", "log_id": "1", "title": "general", "latest_log_id": "1", "history_log_id": "1"]]],

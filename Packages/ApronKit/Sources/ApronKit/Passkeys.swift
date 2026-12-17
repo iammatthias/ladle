@@ -40,6 +40,8 @@ public enum PasskeyError: Error, Hashable, Sendable {
     case originMismatch(origin: String, rpID: String)
     /// The server lists no `webauthn` where this ceremony needs it.
     case notOffered
+    /// The begin had neither options for this app nor a passkey page (§4.10.1).
+    case onlyFirstParty
     /// The system sheet was dismissed.
     case cancelled
     /// The connection the ceremony began on went away before it finished.
@@ -55,6 +57,7 @@ public enum PasskeyError: Error, Hashable, Sendable {
         case .notAssociated(let rpID): PasskeyDomains.unavailableWords(for: rpID)
         case .originMismatch(let origin, let rpID): "Passkeys for \(rpID) sign in from https://\(rpID), but this server is set to the origin \(origin). Change the origin under Name and Origin, then try again."
         case .notOffered: "This server does not support passkeys"
+        case .onlyFirstParty: "This server’s passkeys work only in its own apps and website."
         case .cancelled: "Cancelled."
         case .connectionChanged: "Connection changed; try again"
         case .failed(let reason): reason
@@ -107,6 +110,17 @@ public struct PasskeyDomains: Hashable, Sendable {
     /// works only in a web client on its domain and the apps the domain's association file lists.
     public static func unavailableWords(for rpID: String) -> String {
         "Ladle can’t use passkeys for \(rpID): only apps that domain lists can. Sign in with your passkey in a web browser, get a token for this device there (such as with /invite-device add), and paste it here."
+    }
+
+    /// What the sheet says before a ceremony on a server this app can't use passkeys for: the
+    /// begin may still name the server's passkey page (§4.10.1), which can.
+    public static func pageFirstWords(for host: String, action: PasskeyAction) -> String {
+        switch action {
+        case .login:
+            "Ladle can’t use passkeys for \(host) itself, so Sign In opens the server’s passkey page if it has one. If it doesn’t, sign in with your passkey in a web browser, get a token for this device there (such as with /invite-device add), and paste it here."
+        case .register:
+            "Ladle can’t save passkeys for \(host) itself, so this opens the server’s passkey page if it has one."
+        }
     }
 }
 

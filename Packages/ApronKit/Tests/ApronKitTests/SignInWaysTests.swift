@@ -17,6 +17,20 @@ final class StubAuthenticator: PasskeyAuthenticator {
     }
 }
 
+/// A passkey sheet that fails, as a dismissed sheet or a platform error does.
+@MainActor
+final class FailingAuthenticator: PasskeyAuthenticator {
+    var asked = 0
+    let error: PasskeyError
+
+    init(_ error: PasskeyError) { self.error = error }
+
+    func credential(for challenge: PasskeyChallenge, name: String) async throws -> PasskeyCredential {
+        asked += 1
+        throw error
+    }
+}
+
 @MainActor
 final class SignInWaysTests: XCTestCase {
     static let greeting: JSONValue = ["method": "server", "params": [
@@ -38,7 +52,7 @@ final class SignInWaysTests: XCTestCase {
         await session.stop()
     }
 
-    private func makeSession(_ record: ServerRecord) -> ServerSession {
+    private func makeSession(_ record: ServerRecord, domains: PasskeyDomains = PasskeyDomains("chat.example")) -> ServerSession {
         let counter = Mutex(0)
         let made = made
         let environment = ServerSession.Environment(
@@ -54,7 +68,7 @@ final class SignInWaysTests: XCTestCase {
             makeState: { "q8Rz" },
             agent: "ladle-ios/test",
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
-            passkeyDomains: PasskeyDomains("chat.example")
+            passkeyDomains: domains
         )
         return ServerSession(record: record, tokens: tokens, proposals: proposals, environment: environment)
     }
@@ -147,6 +161,7 @@ final class SignInWaysTests: XCTestCase {
     func testANewAddressNeverGetsTheOldAddresssToken() async throws {
         var saved = record
         saved.account = ServerRecord.Account(userID: "ada", name: "Ada", scheme: "token")
+        saved.passkeyPageSince = Date(timeIntervalSince1970: 1_799_000_000)
         try tokens.setToken("st_1", for: saved.id)
         session = makeSession(saved)
         session.start()
@@ -165,6 +180,7 @@ final class SignInWaysTests: XCTestCase {
         XCTAssertEqual(sent, [], "no token goes to the new address (§3.2.1)")
         XCTAssertNil(try tokens.token(for: saved.id))
         XCTAssertNil(session.record.account)
+        XCTAssertNil(session.record.passkeyPageSince, "the page that worked was the old server's")
         XCTAssertNil(session.you)
         XCTAssertEqual(session.record.url, URL(string: "wss://other.example/ws"))
 
@@ -173,6 +189,201 @@ final class SignInWaysTests: XCTestCase {
         try tokens.setToken("st_2", for: saved.id)
         await session.update(renamed)
         XCTAssertEqual(try tokens.token(for: saved.id), "st_2", "a new name keeps the token")
+    }
+
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let passkeyPage: JSONValue = ["url": "https://chat.example/passkey?action=login"]
+    private static let loginOptions: JSONValue = ["challenge_id": "ch1", "public_key": ["challenge": "AAEC", "rpId": "chat.example"], "external": passkeyPage]
+
+    private func query(_ authorization: Authorization) -> [String: String] {
+        let items = URLComponents(url: authorization.request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func passkeyRoute(_ action: PasskeyAction, sheet: any PasskeyAuthenticator, begin: JSONValue, on socket: FakeTransport, at index: Int = 0) async throws -> PasskeyPageRoute? {
+        let use = Task { try await session.usePasskey(action, with: sheet) }
+        _ = await frames(socket, count: index + 1)
+        await socket.deliver(["id": .string("c\(index + 1)"), "result": begin])
+        do {
+            _ = try await use.value
+            return nil
+        } catch let route as PasskeyPageRoute {
+            return route
+        }
+    }
+
+    func testAPasskeyThisBuildCantUseGoesToTheServersPageAndFinishesWithItsCode() async throws {
+        session = makeSession(record, domains: .none)
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let sheet = StubAuthenticator(assertion)
+        guard case .needed(let authorization) = try await passkeyRoute(.login, sheet: sheet, begin: Self.loginOptions, on: socket) else {
+            return XCTFail("expected the page")
+        }
+        XCTAssertTrue(sheet.asked.isEmpty, "the sheet can't serve chat.example here")
+        XCTAssertEqual(authorization.purpose, .passkey(.login, account: nil, since: nil))
+        XCTAssertEqual(query(authorization)["action"], "login")
+        XCTAssertNil(query(authorization)["login_hint"], "no account was signed in here")
+        XCTAssertNil(query(authorization)["rp_id_last"], "the device was never asked")
+
+        let finish = Task { try await session.finish(authorization, returnedTo: URL(string: "app.ladle.ios:/signed-in?code=Pk9&state=q8Rz&iss=https://chat.example")!) }
+        let sent = await frames(socket, count: 3)
+        XCTAssertEqual(sent[1], #"{"id":"c2","method":"auth","params":{"action":"login","agent":"ladle-ios/test","client_id":"app.ladle.ios","code":"Pk9","code_verifier":"q8Rz","redirect_uri":"app.ladle.ios:/signed-in","scheme":"webauthn","step":"finish"}}"#)
+        XCTAssertEqual(sent[2], #"{"id":"c3","method":"room_list","params":{"filter":"joined","members":true}}"#)
+        await socket.deliver(["id": "c2", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "st_1"]])
+        await socket.deliver(["id": "c3", "result": ["joined": []]])
+        try await finish.value
+        XCTAssertEqual(session.record.account?.scheme, "webauthn")
+        XCTAssertEqual(try tokens.token(for: record.id), "st_1")
+        XCTAssertEqual(session.record.passkeyPageSince, Self.now, "the page worked: the next sign-in goes there")
+    }
+
+    func testABeginWithOnlyThePageGoesThere() async throws {
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let route = try await passkeyRoute(.login, sheet: StubAuthenticator(assertion), begin: ["external": Self.passkeyPage], on: socket)
+        XCTAssertEqual(route?.authorization.purpose, .passkey(.login, account: nil, since: nil))
+        if case .needed = route {} else { XCTFail("expected the page to open") }
+    }
+
+    func testADismissedSheetOffersThePageNamingTheAccountAndTheRPIDTried() async throws {
+        var saved = record
+        saved.account = ServerRecord.Account(userID: "ada", name: "Ada", scheme: "webauthn")
+        session = makeSession(saved)
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let sheet = FailingAuthenticator(.cancelled)
+        guard case .offered(let authorization, nil) = try await passkeyRoute(.login, sheet: sheet, begin: Self.loginOptions, on: socket) else {
+            return XCTFail("expected an offer")
+        }
+        XCTAssertEqual(sheet.asked, 1)
+        XCTAssertEqual(query(authorization)["login_hint"], "ada")
+        XCTAssertEqual(query(authorization)["rp_id_last"], "chat.example")
+        XCTAssertEqual(PasskeyPageRoute.offered(authorization, refusal: nil).offerWords, "Didn’t find your passkey?")
+        let sent = await socket.sentLog.count
+        XCTAssertEqual(sent, 1, "an offer opens nothing and finishes nothing")
+
+        let failed = try await passkeyRoute(.login, sheet: FailingAuthenticator(.failed("Bitwarden failed")), begin: Self.loginOptions, on: socket, at: 1)
+        guard case .offered(let other, nil) = failed else { return XCTFail("expected an offer") }
+        XCTAssertNil(query(other)["rp_id_last"], "a platform failure never asked the device")
+    }
+
+    func testARefusedPasskeyOffersThePageWithTheServersWords() async throws {
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let use = Task { try await session.usePasskey(.login, with: StubAuthenticator(assertion)) }
+        _ = await frames(socket, count: 1)
+        await socket.deliver(["id": "c1", "result": Self.loginOptions])
+        _ = await frames(socket, count: 3)
+        await socket.deliver(["id": "c2", "error": ["code": -32001, "message": "Unknown passkey"]])
+        do {
+            _ = try await use.value
+            XCTFail("expected an offer")
+        } catch let route as PasskeyPageRoute {
+            guard case .offered(let authorization, "Unknown passkey") = route else { return XCTFail("\(route)") }
+            XCTAssertEqual(route.offerWords, "Unknown passkey.")
+            XCTAssertEqual(query(authorization)["rp_id_last"], "chat.example")
+        }
+    }
+
+    func testWithoutAPageAPasskeyFailsAsBefore() async throws {
+        session = makeSession(record, domains: .none)
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let use = Task { try await session.usePasskey(.login, with: StubAuthenticator(assertion)) }
+        _ = await frames(socket, count: 1)
+        await socket.deliver(["id": "c1", "result": ["challenge_id": "ch1", "public_key": ["challenge": "AAEC", "rpId": "chat.example"]]])
+        do {
+            _ = try await use.value
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(errorText(error), PasskeyDomains.unavailableWords(for: "chat.example"))
+        }
+        let empty = Task { try await session.usePasskey(.login, with: StubAuthenticator(assertion)) }
+        _ = await frames(socket, count: 2)
+        await socket.deliver(["id": "c2", "result": [:]])
+        do {
+            _ = try await empty.value
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(errorText(error), "This server’s passkeys work only in its own apps and website.")
+        }
+    }
+
+    func testThePageWhereASignInWorkedIsGoneToFirstFor30DaysFromTheFirstTime() async throws {
+        var saved = record
+        let since = Self.now.addingTimeInterval(-29 * 24 * 60 * 60)
+        saved.passkeyPageSince = since
+        session = makeSession(saved)
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let sheet = StubAuthenticator(assertion)
+        guard case .needed(let authorization) = try await passkeyRoute(.login, sheet: sheet, begin: Self.loginOptions, on: socket) else {
+            return XCTFail("expected the page")
+        }
+        XCTAssertTrue(sheet.asked.isEmpty, "the device isn't asked first")
+        XCTAssertNil(session.record.passkeyPageSince, "taken, it is used up until the page works again")
+        let finish = Task { try await session.finish(authorization, returnedTo: URL(string: "app.ladle.ios:/signed-in?code=Pk9&state=q8Rz")!) }
+        _ = await frames(socket, count: 3)
+        await socket.deliver(["id": "c2", "result": ["you": ["user_id": "ada"], "token": "st_1"]])
+        await socket.deliver(["id": "c3", "result": ["joined": []]])
+        try await finish.value
+        XCTAssertEqual(session.record.passkeyPageSince, since, "kept from the first time, not renewed")
+
+        var stale = record
+        stale.passkeyPageSince = Self.now.addingTimeInterval(-30 * 24 * 60 * 60)
+        await session.stop()
+        try tokens.setToken(nil, for: record.id)
+        session = makeSession(stale)
+        session.start()
+        let next = await transport(1)
+        await eventually("signed out") { session.status == .signedOut }
+        let asked = StubAuthenticator(assertion)
+        let use = Task { try await session.usePasskey(.login, with: asked) }
+        _ = await frames(next, count: 1)
+        await next.deliver(["id": "c1", "result": Self.loginOptions])
+        _ = await frames(next, count: 3)
+        XCTAssertEqual(asked.asked.count, 1, "after 30 days the device is asked first again")
+        await next.deliver(["id": "c2", "result": ["you": ["user_id": "ada"], "token": "st_2"]])
+        await next.deliver(["id": "c3", "result": ["joined": []]])
+        _ = try await use.value
+        XCTAssertNil(session.record.passkeyPageSince)
+    }
+
+    func testAPassKeyAddedOnThePageFinishesOnTheConnectionSignedInToItsAccount() async throws {
+        session = makeSession(record, domains: .none)
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let signIn = Task { try await session.signIn(.token("apron_invite_x")) }
+        _ = await frames(socket, count: 2)
+        await socket.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await socket.deliver(["id": "c2", "result": ["joined": []]])
+        _ = try await signIn.value
+
+        let register: JSONValue = ["challenge_id": "ch2", "public_key": ["challenge": "AAEC", "rp": ["id": "chat.example"], "user": ["id": "aA", "name": "ada"]],
+                                   "external": ["url": "https://chat.example/passkey?action=register"]]
+        guard case .needed(let authorization) = try await passkeyRoute(.register, sheet: StubAuthenticator(assertion), begin: register, on: socket, at: 2) else {
+            return XCTFail("expected the page")
+        }
+        XCTAssertEqual(authorization.purpose, .passkey(.register, account: "ada", since: nil))
+        XCTAssertNil(query(authorization)["login_hint"], "a hint for a login only")
+        XCTAssertEqual(PasskeyPageRoute.offered(authorization, refusal: nil).offerWords, "Couldn’t save a passkey here?")
+        let finish = Task { try await session.finish(authorization, returnedTo: URL(string: "app.ladle.ios:/signed-in?code=Rg2&state=q8Rz")!) }
+        let sent = await frames(socket, count: 4)
+        XCTAssertEqual(sent[3], #"{"id":"c4","method":"auth","params":{"action":"register","agent":"ladle-ios/test","client_id":"app.ladle.ios","code":"Rg2","code_verifier":"q8Rz","redirect_uri":"app.ladle.ios:/signed-in","scheme":"webauthn","step":"finish"}}"#)
+        await socket.deliver(["id": "c4", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        try await finish.value
+        XCTAssertEqual(session.record.account?.methods, ["token", "webauthn"])
+        XCTAssertNil(session.record.passkeyPageSince, "only a login is remembered")
+        let count = await socket.sentLog.count
+        XCTAssertEqual(count, 4, "no room listing: adding a passkey signs no one in")
     }
 
     private static let page = "https://chat.example/oauth/authorize?scope=a+b"

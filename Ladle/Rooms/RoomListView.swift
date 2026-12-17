@@ -1,4 +1,5 @@
 import ApronKit
+import AuthenticationServices
 import SwiftUI
 
 /// One server's rooms, as the web's sidebar: a "Rooms" section of rows, threads under their room
@@ -9,6 +10,9 @@ import SwiftUI
 /// title (on iPad, the head above the rooms, as the web's sidebar head) opens the server pane,
 /// and the profile bar opens You.
 struct RoomListView: View {
+    /// The server's passkey page, offered after the held account's sheet found none (§4.10.1).
+    @State private var passkeyOffer: PasskeyPageRoute?
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     let session: ServerSession
     var selected: String?
     let open: (String) -> Void
@@ -507,12 +511,32 @@ struct RoomListView: View {
             })
         }
         switch session.status {
+        case .signedOut where session.passkeyHold && passkeyOffer != nil, .stopped(.signedOut) where session.passkeyHold && passkeyOffer != nil:
+            let offer = passkeyOffer!
+            return AnyView(ActionBanner(symbol: "person.badge.key", title: offer.offerWords) {
+                Button("Try on \(offer.host)") {
+                    perform {
+                        try await signInOnPage(offer.authorization)
+                        passkeyOffer = nil
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+            })
         case .signedOut where session.passkeyHold, .stopped(.signedOut) where session.passkeyHold:
             // apron-web's held session: the account signs back in with one tap.
             return AnyView(ActionBanner(symbol: "person.badge.key", title: "Sign in with your passkey to continue.",
                                         detail: session.signInNeeded) {
                 Button("Sign In") {
-                    perform { try await session.usePasskey(.login, with: PlatformPasskeys()) }
+                    perform {
+                        passkeyOffer = nil
+                        do {
+                            try await session.usePasskey(.login, with: PlatformPasskeys())
+                        } catch PasskeyPageRoute.needed(let authorization) {
+                            try await signInOnPage(authorization)
+                        } catch let route as PasskeyPageRoute {
+                            passkeyOffer = route
+                        }
+                    }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .accessibilityLabel("Sign in with passkey")
@@ -612,8 +636,14 @@ struct RoomListView: View {
 
     private func perform(_ operation: @escaping () async throws -> Void) {
         Task {
-            do { try await operation() } catch { problem = errorText(error) }
+            do { try await operation() } catch AuthorizationError.declined {} catch { problem = errorText(error) }
         }
+    }
+
+    /// The server's passkey page (§4.10.1), then the code it came back with.
+    private func signInOnPage(_ authorization: Authorization) async throws {
+        guard let returned = try await WebAuthorization.open(authorization.request, session: webAuthenticationSession) else { return }
+        try await session.finish(authorization, returnedTo: returned)
     }
 
     /// A request the toast follows, as apron-web's `feedback.track`.

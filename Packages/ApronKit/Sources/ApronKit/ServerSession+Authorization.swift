@@ -9,6 +9,10 @@ public struct Authorization: Hashable, Sendable {
         case signIn
         /// An external identity added to `account`, on the connection signed in to it.
         case addExternal(account: String)
+        /// A passkey ceremony on the server's passkey page (§4.10.1), finished with its begin's
+        /// action: a login on any connection, a registration only on the one signed in to
+        /// `account`. `since` is when the page last worked, where that sent the sign-in there.
+        case passkey(PasskeyAction, account: String?, since: Date?)
     }
 
     public let purpose: Purpose
@@ -17,9 +21,14 @@ public struct Authorization: Hashable, Sendable {
 
 /// External sign-in and additions (§4.12), as apron-web's `authorization.ts`.
 extension ServerSession {
-    /// A begin result's page as a request of this app's, with a fresh `state` and verifier.
-    func authorization(_ result: JSONValue, for purpose: Authorization.Purpose, hints: AuthorizationHints = AuthorizationHints()) throws -> Authorization {
+    /// A begin result's page as a request of this app's.
+    func authorization(_ result: JSONValue, for purpose: Authorization.Purpose) throws -> Authorization {
         guard let external = External(result["external"]) else { throw AuthorizationError.badPage }
+        return try authorization(external, for: purpose)
+    }
+
+    /// `external` as a request of this app's, with a fresh `state` and verifier.
+    func authorization(_ external: External, for purpose: Authorization.Purpose, hints: AuthorizationHints = AuthorizationHints()) throws -> Authorization {
         let request = try AuthorizationRequest(external: external, server: record.url, client: environment.authorizationClient,
                                                state: environment.makeState(), verifier: environment.makeState(), hints: hints)
         return Authorization(purpose: purpose, request: request)
@@ -54,6 +63,18 @@ extension ServerSession {
             params["scheme"] = "external"
             _ = try await request("auth", .object(params))
             noteAdded("external")
+        case .passkey(.login, _, let since):
+            let stopped = if case .stopped = status { true } else { false }
+            if connection == nil || stopped || status == .signedIn { try await connectAfresh() }
+            guard let connection else { throw Failure.notConnected }
+            try await finishPasskey(redemption.params, action: .login, addsTo: nil, on: connection)
+            rememberPasskeyPage(since: since ?? environment.now())
+        case .passkey(.register, let account, _):
+            guard status == .signedIn, let connection, let account, you?.userID == account else {
+                let who = account.map { "@" + $0 } ?? "the account it began on"
+                throw PasskeyError.failed("That passkey is for \(who), which isn’t signed in here now. Sign in as \(who), and add it again.")
+            }
+            try await finishPasskey(redemption.params, action: .register, addsTo: isGuest ? nil : record.account, on: connection)
         }
     }
 }

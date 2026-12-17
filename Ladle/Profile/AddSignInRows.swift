@@ -18,6 +18,8 @@ struct AddSignInRows: View {
     @State private var busy = false
     @State private var notice: String?
     @State private var problem: String?
+    /// The server's passkey page, offered after the sheet here saved none (§4.10.1).
+    @State private var passkeyOffer: PasskeyPageRoute?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     /// An email being added: its address, then the emailed code.
@@ -42,9 +44,11 @@ struct AddSignInRows: View {
         if adding == nil {
             if offered.contains("webauthn") {
                 Button("Add \(session.server?.labels["webauthn"] ?? "Passkey")", systemImage: "person.badge.key") { addPasskey() }
-                    .disabled(busy || session.status != .signedIn || !session.passkeysUsable)
-                if !session.passkeysUsable, let host = session.record.url.host() {
-                    Text(PasskeyDomains.unavailableWords(for: host)).formFooter()
+                    .disabled(busy || session.status != .signedIn)
+                if let passkeyOffer {
+                    PasskeyPageOffer(route: passkeyOffer) { addOnPage(passkeyOffer.authorization) }
+                } else if !PasskeyDomains.app.covers(server: session.record.url), let host = session.record.url.host() {
+                    Text(PasskeyDomains.pageFirstWords(for: host, action: .register)).formFooter()
                 }
             }
             if offered.contains("email") {
@@ -115,10 +119,34 @@ struct AddSignInRows: View {
     }
 
     private func addPasskey() {
+        passkeyOffer = nil
         run({
-            try await session.usePasskey(.register, with: PlatformPasskeys())
+            do {
+                try await session.usePasskey(.register, with: PlatformPasskeys())
+            } catch PasskeyPageRoute.needed(let authorization) {
+                guard try await savedOnPage(authorization) else { return }
+            } catch let route as PasskeyPageRoute {
+                passkeyOffer = route
+                return
+            }
             notice = "Passkey saved. This server will ask your device next time."
         }, scheme: "webauthn")
+    }
+
+    /// The passkey page an offer named, from the user's tap.
+    private func addOnPage(_ authorization: Authorization) {
+        run({
+            guard try await savedOnPage(authorization) else { return }
+            passkeyOffer = nil
+            notice = "Passkey saved. This server will ask your device next time."
+        }, scheme: "webauthn")
+    }
+
+    /// The server's passkey page, then the code it came back with; false when the page was closed.
+    private func savedOnPage(_ authorization: Authorization) async throws -> Bool {
+        guard let returned = try await WebAuthorization.open(authorization.request, session: webAuthenticationSession) else { return false }
+        try await session.finish(authorization, returnedTo: returned)
+        return true
     }
 
     private func proceed() {

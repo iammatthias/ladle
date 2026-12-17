@@ -15,11 +15,6 @@ public struct PendingAddition: Hashable, Sendable {
 extension ServerSession {
     // MARK: Passkeys
 
-    /// Whether passkeys can run here: the server offers `webauthn`, and this build is associated
-    /// with the server's host or a domain it is under. The RP ID itself is known only once a
-    /// ceremony begins, so a parent domain the app holds counts.
-    public var passkeysUsable: Bool { environment.passkeyDomains.covers(server: record.url) }
-
     /// Whether the server offers passkeys for signing in (`auth`) or creating accounts (`signup`).
     public var offersPasskeys: (signIn: Bool, signUp: Bool) {
         guard let server else { return (false, false) }
@@ -39,6 +34,10 @@ extension ServerSession {
     /// connection, as servers make a guest's registration a new account under a new `user_id`
     /// (with `name`, which also labels the passkey) and add one to an account; signed out, it
     /// joins as a guest first. Both steps go on one connection, and a drop between them fails.
+    ///
+    /// Where the begin also names the server's passkey page (§4.10.1), a ceremony that can't run
+    /// here throws `PasskeyPageRoute.needed`, as does a login where the page worked within 30
+    /// days; one that ends here without a passkey the server took throws `.offered`.
     @discardableResult
     public func usePasskey(_ action: PasskeyAction, name: String? = nil, with authenticator: any PasskeyAuthenticator) async throws -> UserObject {
         let offered = offersPasskeys
@@ -53,24 +52,70 @@ extension ServerSession {
         guard let connection else { throw Failure.notConnected }
         let number = connectionNumber
         let account = status == .signedIn && !isGuest ? record.account : nil
+        // Taking the page's memory uses it up: only a page sign-in that comes back keeps it again.
+        let since = action == .login ? passkeyPageRemembered : nil
+        if since != nil { rememberPasskeyPage(since: nil) }
         let requested = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var begin: [String: JSONValue] = ["scheme": "webauthn", "action": .string(action.rawValue), "step": "begin",
                                           "agent": .string(environment.agent)]
         if action == .register, !requested.isEmpty { begin["name"] = .string(requested) }
         let options = try await connection.request("auth", params: .object(begin))
-        let challenge = try PasskeyChallenge(result: options, action: action, server: record.url)
-        try challenge.check(domains: environment.passkeyDomains, origin: record.origin)
+        let page = External(options["external"])
+        let purpose = Authorization.Purpose.passkey(action, account: action == .register ? you?.userID : nil, since: since)
+        func onPage(rpIDLast: String? = nil) throws -> Authorization? {
+            guard let page else { return nil }
+            let hints = AuthorizationHints(loginHint: action == .login ? (record.account ?? heldAccount)?.userID : nil, rpIDLast: rpIDLast)
+            return try authorization(page, for: purpose, hints: hints)
+        }
+        if since != nil, let authorization = try onPage() { throw PasskeyPageRoute.needed(authorization) }
+        let challenge: PasskeyChallenge
+        do {
+            guard options["challenge_id"] != nil || options["public_key"] != nil || page != nil else { throw PasskeyError.onlyFirstParty }
+            challenge = try PasskeyChallenge(result: options, action: action, server: record.url)
+            try challenge.check(domains: environment.passkeyDomains, origin: record.origin)
+        } catch let error as PasskeyError {
+            // This app can't use the RP ID (§4.10.1): the server's page can, where it has one.
+            guard let authorization = try onPage() else { throw error }
+            throw PasskeyPageRoute.needed(authorization)
+        }
         let label = requested.isEmpty ? you.flatMap { $0.json["name"]?.stringValue } : requested
-        let credential = try await authenticator.credential(for: challenge, name: challenge.passkeyName(labelled: label))
+        let credential: PasskeyCredential
+        do {
+            credential = try await authenticator.credential(for: challenge, name: challenge.passkeyName(labelled: label))
+        } catch let error as PasskeyError {
+            // A dismissed sheet asked the device for this RP ID and got nothing: the page is told
+            // to try it last (`rp_id_last`). A platform failure didn't ask it.
+            let asked = action == .login && error == .cancelled
+            guard let authorization = try onPage(rpIDLast: asked ? challenge.rpID : nil) else { throw error }
+            throw PasskeyPageRoute.offered(authorization, refusal: nil)
+        }
         guard connection === self.connection, connectionNumber == number else { throw PasskeyError.connectionChanged }
-        let finish: JSONValue = ["scheme": "webauthn", "action": .string(action.rawValue), "step": "finish",
-                                 "challenge_id": .string(challenge.challengeID), "credential": credential.json,
-                                 "agent": .string(environment.agent)]
-        // Signing in, or a guest becoming an account, is followed by what follows a sign-in
-        // (§4.5.4); a passkey added to an account changes no one.
+        do {
+            let identity = try await finishPasskey(["challenge_id": .string(challenge.challengeID), "credential": credential.json],
+                                                   action: action, addsTo: account, on: connection)
+            // A sign-in worked here: the next one asks the device first, as this one did.
+            if action == .login { rememberPasskeyPage(since: nil) }
+            return identity
+        } catch let error as RPCError where action == .login && error.code == RPCError.Code.denied && error.retryAfter == nil {
+            // The server refused the passkey the device gave: the page may take another.
+            guard let authorization = try onPage(rpIDLast: challenge.rpID) else { throw error }
+            throw PasskeyPageRoute.offered(authorization, refusal: error.message)
+        }
+    }
+
+    /// A finish step (§4.10) with a credential or a passkey page's code, and what follows it:
+    /// signing in, or a guest becoming an account, is followed by what follows a sign-in
+    /// (§4.5.4); a passkey added to `account` changes no one.
+    @discardableResult
+    func finishPasskey(_ proof: [String: JSONValue], action: PasskeyAction, addsTo account: ServerRecord.Account?, on connection: Connection) async throws -> UserObject {
+        var finish = proof
+        finish["scheme"] = "webauthn"
+        finish["action"] = .string(action.rawValue)
+        finish["step"] = "finish"
+        finish["agent"] = .string(environment.agent)
         let signsIn = account == nil
         if signsIn { resetMutes() }
-        let auth = try await connection.send("auth", params: finish)
+        let auth = try await connection.send("auth", params: .object(finish))
         let rooms = signsIn ? try await connection.send("room_list", params: ["filter": "joined", "members": true]) : nil
         let result = try await auth.value
         guard let identity = UserObject(result["you"]) else { throw Failure.notSignedIn }

@@ -49,7 +49,7 @@ enum Screen: String, CaseIterable {
     case offline, offlineRooms = "offline-rooms", offlineUnavailable = "offline-unavailable", backOnline = "back-online"
     case emojiStandard = "emoji-standard"
     case floatingDay = "floating-day", mentionPulse = "mention-pulse", mentionRun = "mention-run", welcome
-    case connectPasskey = "connect-passkey", connectPasskeyCreate = "connect-passkey-create", connectPasskeyUnavailable = "connect-passkey-unavailable"
+    case connectPasskey = "connect-passkey", connectPasskeyCreate = "connect-passkey-create", connectPasskeyUnavailable = "connect-passkey-unavailable", connectPasskeyOffer = "connect-passkey-offer"
     case connectExternal = "connect-external", youSignIn = "you-signin", youAddEmail = "you-add-email", roomsHeld = "rooms-held", roomsNudge = "rooms-nudge"
     case liveTextFinished = "live-text-finished", liveText = "live-text", liveTextWaiting = "live-text-waiting", terminalViewer = "terminal-viewer"
     case readReceipts = "read-receipts", profileReceipts = "profile-receipts"
@@ -244,6 +244,8 @@ enum Renderer {
                                 startPasskeyMode: screen == .connectPasskeyCreate ? .register : .login))
         case .connectPasskeyUnavailable:
             AnyView(ConnectView(store: store, record: store.session(for: PreviewFixtures.demoID)?.record, startMethod: .passkey))
+        case .connectPasskeyOffer:
+            AnyView(ConnectView(store: signIn, record: fresh?.record, startMethod: .passkey, startPasskeyOffer: PreviewFixtures.passkeyOffer))
         case .connectExternal:
             AnyView(ConnectView(store: signIn, record: fresh?.record, startMethod: .external))
         case .youSignIn:
@@ -697,7 +699,7 @@ enum Renderer {
             // Eun-ji's mention of Sam as it arrives, its ring a third of the way out.
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
                 .environment(\.shotPins, ShotPins(pulse: 0.35, scrollTo: "1793092500000")))
-        case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectExternal, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .roomsUnseenReactions, .unseenReactionJump:
+        case .connectPasskey, .connectPasskeyCreate, .connectPasskeyUnavailable, .connectPasskeyOffer, .connectExternal, .youSignIn, .youAddEmail, .roomsHeld, .roomsNudge, .roomsNewerServer, .serverPaneNewer, .roomsStarting, .roomStarting, .timelineFirstPage, .roleOverflow, .roomsUnseenReactions, .unseenReactionJump:
             // Drawn by `view` from the sign-in store.
             AnyView(EmptyView())
         case .mentionRun:

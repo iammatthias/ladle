@@ -422,7 +422,10 @@ public final class ServerSession {
             server = nil
         }
         record = newRecord
-        if moved { setAccount(nil) }
+        if moved {
+            record.passkeyPageSince = nil
+            setAccount(nil)
+        }
         guard reconnect else { return }
         await stop()
         start()
@@ -844,6 +847,13 @@ public final class ServerSession {
     private func setAccount(_ account: ServerRecord.Account?) {
         guard record.account != account else { return }
         record.account = account
+        onRecordChange?(record)
+    }
+
+    /// Keeps since when a passkey sign-in has worked on the server's page here, or forgets it.
+    func rememberPasskeyPage(since: Date?) {
+        guard record.passkeyPageSince != since else { return }
+        record.passkeyPageSince = since
         onRecordChange?(record)
     }
 

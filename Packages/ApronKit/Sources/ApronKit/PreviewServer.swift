@@ -65,6 +65,11 @@ public actor PreviewServer: FrameTransport {
         switch request["method"]?.stringValue {
         case "auth" where params?["token"]?.stringValue == Self.expiredToken:
             deliver(["id": id, "error": ["code": -32001, "message": "Your session expired. Sign in again."]])
+        case "auth" where params?["scheme"]?.stringValue == "webauthn" && params?["step"]?.stringValue == "begin":
+            deliver(["id": id, "result": [
+                "challenge_id": "preview", "public_key": ["challenge": "AAEC", "rpId": "owner.example", "userVerification": "required"],
+                "external": ["url": .string(Self.passkeyPage)],
+            ]])
         case "auth" where params?["code"] == nil && params?["scheme"]?.stringValue == "external":
             deliver(["id": id, "result": ["external": ["url": .string(Self.signInPage)]]])
         case "auth" where params?["token"] == nil && params?["scheme"]?.stringValue == "email":
@@ -148,6 +153,8 @@ public actor PreviewServer: FrameTransport {
 
     /// A saved token the server refuses, for a session held for its passkey.
     public static let expiredToken = "expired"
+    /// The passkey page every passkey begin offers beside its options (§4.10.1).
+    public static let passkeyPage = "https://owner.example/passkey?action=login"
     /// The external sign-in page every begin gets (§4.12.1).
     public static let signInPage = "https://owner.example/oauth/authorize"
 

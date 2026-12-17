@@ -108,8 +108,9 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
     `webcredentials:`, and an entry that is not a domain stops the build, since the app's
     `LadlePasskeyDomains` would still list it. `ServerRecord.rpID` stays optional and unused.
   - A server whose domain is not among them (`server.apron.chat`, whose RP ID is `apron.chat`)
-    can't use passkeys here: the Passkey method says so and offers the web client in Safari,
-    where the user signs in and gets a token for this device (`/invite-device add`). The demo
+    can't use passkeys natively: the begin's `external` page, where it sends one, opens instead
+    (below); without one the Passkey method offers the web client in Safari, where the user
+    signs in and gets a token for this device (`/invite-device add`). The demo
     offers `webauthn` only to its web client's origin, and no `external` or `email` (its `server`
     frame from origin `https://server.apron.chat` lists `token` and `guest`, fetched 2026-10-31).
   - Verified here: the ceremony's server side and Ladle's WebAuthn JSON, against aprond
@@ -122,6 +123,20 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
     `--webauthn.rp-id` and `--webauthn.origin https://<host>` for its own host, which is what
     the platform signs (checked 2026-10-31). `scripts/associated-domains.sh` writes the
     entitlements and the Info.plist key expands.
+  - The passkey page (§4.10.1, `PasskeyPage.swift`, as apron-web's `PasskeyPageNeeded`,
+    `PasskeyPageOffered` and `passkey-route-memory.ts`): a begin may carry `external` beside or
+    in place of its options. Where Ladle can't run the ceremony (the RP ID isn't an associated
+    domain, the origin doesn't match, no options), the page opens at once in the same
+    `ASWebAuthenticationSession` as external sign-in; where the sheet was dismissed or failed, or
+    the server refused the passkey, it is only offered ("Didn’t find your passkey?" with **Try on *host***), since the user may have said no on purpose. The request adds the §4.12 parameters
+    plus `login_hint` (the account's `user_id`, for a login) and `rp_id_last` (the RP ID the
+    device was asked for and came back without, so the page tries it last). The code finishes
+    `webauthn` with `code`, `code_verifier`, `redirect_uri` and `client_id`: a login on a
+    connection not signed in, a new one where the begin's closed; a registration only where its
+    account is still signed in. A page login keeps `ServerRecord.passkeyPageSince`, and the next
+    login opens the page first for 30 days from the first time; taking it uses it up, a native
+    sign-in forgets it, and so does an address change. aprond has no passkey page, so this is
+    covered against a scripted server only (`SignInWaysTests`).
   - Needs a device: that the sheet appears and the platform's `clientDataJSON` origin is
     `https://<rpID>` (the forum reply above); that the association is picked up from the
     owner's server (Apple's CDN caches the file); and the cross-device (QR) passkey path.
