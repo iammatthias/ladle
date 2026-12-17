@@ -72,14 +72,16 @@ public struct MessageRowModel {
         isWaiting = message.embedList.first(where: \.isAppend)?.isWaitingForWriter == true
         let shown = Self.appended(message, liveAppend)
         blocks = MessageText.blocks(shown.body, emoji: session.emojiCatalog, rooms: session.referencedTitle, links: session.linkChip, mentions: names,
-                                      you: session.you?.userID)
+                                      you: session.you?.userID, absent: session.absentMentions(in: message))
         cards = session.placeCards(in: message, sessions: sessions)
         embeds = message.embedList.enumerated()
             .filter { [cards] in !$0.element.isAppend && !PlaceCard.previews($0.element, in: cards, from: session.record.url) }
             .map { (index: $0.offset, embed: $0.element) }
         unfurl = message.unfurlURL
         unfurledEmbed = unfurl.flatMap { [embeds] url in embeds.first { $0.embed.kind == "link" && $0.embed.url == url }?.index }
-        spokenText = EmojiKeys.spoken(Self.chipsSpoken(shown.plainText, in: blocks, session: session), catalog: session.emojiCatalog)
+        let absentNote = session.store.room(message.roomID)?.parentRoomID == nil ? "not in this room" : "not in this thread"
+        spokenText = EmojiKeys.spoken(Self.notingAbsent(Self.chipsSpoken(shown.plainText, in: blocks, session: session), in: blocks, note: absentNote),
+                                      catalog: session.emojiCatalog)
         replyLine = message.replyTo.map { target in
             let quoted = session.store.message(target)
             return "replying to " + (quoted.map { $0.isTombstone ? "a deleted message" : session.displayName(for: $0.from) } ?? "an unavailable message")
@@ -113,6 +115,21 @@ public struct MessageRowModel {
             out = out.replacingOccurrences(of: link.absoluteString.removingPercentEncoding ?? link.absoluteString, with: chip.spoken)
         }
         return out
+    }
+
+    /// The spoken text with `note` after each greyed mention, in the order the chips come, so a
+    /// member who shares a name with someone absent isn't noted too: the grey is not colour alone.
+    private static func notingAbsent(_ text: String, in blocks: [MessageBlock], note: String) -> String {
+        var out = ""
+        var rest = Substring(text)
+        let shown = MessageBlock.flattened(blocks)
+        for (chip, range) in shown.runs[MentionKey.self] {
+            guard let chip, let found = rest.range(of: String(shown[range].characters)) else { continue }
+            out += rest[..<found.upperBound]
+            if chip.isAbsent { out += ", " + note }
+            rest = rest[found.upperBound...]
+        }
+        return out + rest
     }
 
     /// What VoiceOver reads for the row: the reminder's due line, the sender and roles, the

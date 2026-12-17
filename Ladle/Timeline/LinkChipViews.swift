@@ -43,8 +43,12 @@ enum LinkChipText {
 enum MentionChipText {
     static func chip(_ mention: MentionChip, _ written: AttributedSubstring, number: Int, padding: CGFloat) -> Text {
         let edge = Text(Image(uiImage: spacer(width: padding)))
-        return Text("\(edge)\u{2060}\(Text(AttributedString(written)))\u{2060}\(edge)")
-            .customAttribute(ChipMark(number: number, ground: mention.isYou ? .mentionYou : .mention))
+        let ground: ChipMark.Ground = mention.isYou ? .mentionYou : mention.isAbsent ? .mentionAbsent : .mention
+        var words = AttributedString(written)
+        // `styled` inks every mention denim; one greyed for not being here takes muted ink (#318).
+        if mention.isAbsent { words.foregroundColor = Palette.inkMuted }
+        return Text("\(edge)\u{2060}\(Text(words))\u{2060}\(edge)")
+            .customAttribute(ChipMark(number: number, ground: ground))
     }
 
     /// A clear image `width` wide: a run of `Text` has no padding, but holds an image.
@@ -61,15 +65,16 @@ enum MentionChipText {
 
 /// Which chip a run of laid-out text belongs to, and the ground drawn behind it.
 struct ChipMark: TextAttribute {
-    enum Ground: Hashable { case place, elsewhere, mention, mentionYou }
+    enum Ground: Hashable { case place, elsewhere, mention, mentionYou, mentionAbsent }
     let number: Int
     let ground: Ground
 }
 
 /// Draws each chip behind its words, a piece per line it wraps onto (the web's
 /// `box-decoration-break: clone`): denim-soft for a place on this server or a mention, a
-/// `line-strong` outline for a place on another server, accent for a mention of you. A link
-/// chip's ground is its words' height; a mention's is `mentionHeight`, centered on them.
+/// `line-strong` outline for a place on another server, accent for a mention of you, and 14%
+/// muted ink for someone not in the room or thread (#318). A link chip's ground is its words'
+/// height; a mention's is `mentionHeight`, centered on them.
 struct ChipRenderer: TextRenderer {
     var mentionHeight: CGFloat
 
@@ -92,10 +97,15 @@ struct ChipRenderer: TextRenderer {
                     ctx.stroke(shape.path(in: piece.rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(Palette.lineStrong), lineWidth: 1)
                 case .place:
                     ctx.fill(shape.path(in: piece.rect), with: .color(Palette.denimSoft))
-                case .mention, .mentionYou:
+                case .mention, .mentionYou, .mentionAbsent:
                     let rect = piece.rect
                     let ground = CGRect(x: rect.minX, y: rect.midY - mentionHeight / 2, width: rect.width, height: mentionHeight)
-                    ctx.fill(shape.path(in: ground), with: .color(piece.mark.ground == .mentionYou ? Palette.accent : Palette.denimSoft))
+                    let color = switch piece.mark.ground {
+                    case .mentionYou: Palette.accent
+                    case .mentionAbsent: Palette.inkMuted.opacity(0.14)
+                    default: Palette.denimSoft
+                    }
+                    ctx.fill(shape.path(in: ground), with: .color(color))
                 }
             }
             ctx.draw(line)

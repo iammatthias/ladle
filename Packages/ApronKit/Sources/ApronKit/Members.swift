@@ -45,6 +45,28 @@ extension ServerSession {
         try await changeMember("room_leave", userID, roomID)
     }
 
+    /// Whom `message` mentions (`body.mentions`) who isn't a member of its room or thread now,
+    /// as written, for their chips to grey (apron-web #318). Membership now, not when it was sent:
+    /// the protocol doesn't record that (§3.5.5). A mention by an earlier `user_id` (§3.3) counts
+    /// as its member. You, system identities and guests are never greyed, and no one is while the
+    /// members aren't all known: before a listing, or with `member_count` past those listed
+    /// (§4.2.1), since then anyone could be one.
+    public func absentMentions(in message: MessageSnapshot) -> Set<String> {
+        guard let members = store.members(of: message.roomID),
+              store.memberCount(of: message.roomID).map({ $0 <= members.count }) ?? true else { return [] }
+        let here = Set(members.map(\.userID))
+        return Set(message.mentionIDs.filter { id in
+            let current = users.current(id)
+            return !here.contains(current) && !isYou(current) && !current.hasPrefix("~") && !looksLikeGuest(current)
+        })
+    }
+
+    /// apron-web's `isGuest`, which the protocol doesn't say outright: a `user_id` by the guest
+    /// convention, `guest_` and a counter (§3.2), or a `guest` role some servers give.
+    private func looksLikeGuest(_ userID: String) -> Bool {
+        userID.hasPrefix("guest_") || users.user(userID).flatMap(UserObject.init)?.roles.contains("guest") == true
+    }
+
     /// "Remove Ada from general?", as the web asks before removing.
     public func removeQuestion(_ userID: String, from roomID: String) -> String {
         "Remove \(pickedName(userID)) from \(title(of: roomID))?"

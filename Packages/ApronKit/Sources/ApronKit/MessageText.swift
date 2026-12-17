@@ -19,33 +19,36 @@ public enum MessageText {
     }
 
     public static func blocks(_ body: JSONValue?, emoji: EmojiCatalog? = nil, rooms: ((String) -> String?)? = nil,
-                              links: ((URL) -> LinkChip?)? = nil, mentions: [String: String] = [:], you: String? = nil) -> [MessageBlock] {
+                              links: ((URL) -> LinkChip?)? = nil, mentions: [String: String] = [:], you: String? = nil,
+                              absent: Set<String> = []) -> [MessageBlock] {
         let text = TextDirection.withoutOverrides(body?["text"]?.stringValue ?? "")
         guard body?["format"]?.stringValue == "markdown" else {
-            return text.isEmpty ? [] : [.paragraph(decorated(AttributedString(text), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you))]
+            return text.isEmpty ? [] : [.paragraph(decorated(AttributedString(text), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you, absent: absent))]
         }
         var options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
         options.appliesSourcePositionAttributes = true
         guard var parsed = try? AttributedString(markdown: text, options: options) else {
-            return [.paragraph(decorated(AttributedString(text), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you))]
+            return [.paragraph(decorated(AttributedString(text), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you, absent: absent))]
         }
         for run in parsed.runs.reversed() where run.inlinePresentationIntent?.contains(.softBreak) == true {
             var hard = AttributedString("\n", attributes: run.attributes)
             hard.inlinePresentationIntent = nil
             parsed.replaceSubrange(run.range, with: hard)
         }
-        return BlockReader.blocks(parsed, source: text).map { $0.mapText { decorated($0, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you) } }
+        return BlockReader.blocks(parsed, source: text).map { $0.mapText { decorated($0, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you, absent: absent) } }
     }
 
     /// The body's blocks as one string (`MessageBlock.flattened`), for its runs.
     public static func attributed(_ body: JSONValue?, emoji: EmojiCatalog? = nil, rooms: ((String) -> String?)? = nil,
-                                  links: ((URL) -> LinkChip?)? = nil, mentions: [String: String] = [:], you: String? = nil) -> AttributedString {
-        MessageBlock.flattened(blocks(body, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you))
+                                  links: ((URL) -> LinkChip?)? = nil, mentions: [String: String] = [:], you: String? = nil,
+                                  absent: Set<String> = []) -> AttributedString {
+        MessageBlock.flattened(blocks(body, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you, absent: absent))
     }
 
     /// One block's text with its links checked, bare links linked and its chips marked.
     private static func decorated(_ text: AttributedString, emoji: EmojiCatalog?, rooms: ((String) -> String?)?,
-                                  links: ((URL) -> LinkChip?)?, mentions: [String: String], you: String?) -> AttributedString {
+                                  links: ((URL) -> LinkChip?)?, mentions: [String: String], you: String?,
+                                  absent: Set<String>) -> AttributedString {
         var out = text
         var bare: [(offset: Int, length: Int, url: URL)] = []
         var unsafe: [Range<AttributedString.Index>] = []
@@ -67,11 +70,11 @@ public enum MessageText {
             let lower = out.unicodeScalars.index(out.startIndex, offsetBy: link.offset)
             out[lower ..< out.unicodeScalars.index(lower, offsetBy: link.length)].link = link.url
         }
-        if let links { markLinkChips(in: &out, links, you: you) }
+        if let links { markLinkChips(in: &out, links, you: you, absent: absent) }
         if let rooms { markRooms(in: &out, rooms) }
         if let emoji { markKeys(in: &out, emoji) }
         markRoles(in: &out)
-        markMentions(in: &out, mentions, you: you)
+        markMentions(in: &out, mentions, you: you, absent: absent)
         return out
     }
 
@@ -95,7 +98,8 @@ public enum MessageText {
     /// Each `@name` or `@user_id` of a mentioned user (`mentions`: `user_id` to name), outside
     /// code and links, as a chip (`MentionKey`) linked to the user (`ApronLink.relative(user:)`),
     /// which opens their profile.
-    private static func markMentions(in out: inout AttributedString, _ mentions: [String: String], you: String?) {
+    private static func markMentions(in out: inout AttributedString, _ mentions: [String: String], you: String?,
+                                     absent: Set<String>) {
         for (id, name) in mentions {
             for token in Set(["@" + name, "@" + id]) {
                 var search = out.startIndex ..< out.endIndex
@@ -104,7 +108,7 @@ public enum MessageText {
                     if out[range].runs.contains(where: {
                         $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true || $0[RoleMentionKey.self] != nil
                     }) { continue }
-                    out[range][MentionKey.self] = MentionChip(userID: id, isYou: id == you)
+                    out[range][MentionKey.self] = MentionChip(userID: id, isYou: id == you, isAbsent: absent.contains(id))
                     out[range].link = ApronLink.relative(user: id)
                 }
             }
@@ -114,14 +118,15 @@ public enum MessageText {
     /// Each link written as its own URL (bare, or `<…>`) that `chip` reads as a place, outside
     /// code, as its chip, the link kept as written; a link with words of its own stays them. A
     /// user's chip is a mention (`MentionKey`).
-    private static func markLinkChips(in out: inout AttributedString, _ chip: (URL) -> LinkChip?, you: String?) {
+    private static func markLinkChips(in out: inout AttributedString, _ chip: (URL) -> LinkChip?, you: String?,
+                                      absent: Set<String>) {
         for (link, range) in out.runs[\.link].reversed() {
             guard let link, let first = out[range].runs.first,
                   !out[range].runs.contains(where: { $0.inlinePresentationIntent?.contains(.code) == true }),
                   asWritten(String(out[range].characters)) == asWritten(link.absoluteString), let found = chip(link) else { continue }
             var replacement = AttributedString(found.label, attributes: first.attributes)
             if case .user(let id) = found.kind {
-                replacement[MentionKey.self] = MentionChip(userID: id, isYou: id == you)
+                replacement[MentionKey.self] = MentionChip(userID: id, isYou: id == you, isAbsent: absent.contains(id))
             } else {
                 replacement[LinkChipKey.self] = LinkChipPart(chip: found, isDetail: false)
                 if let detail = found.detail {
@@ -236,10 +241,12 @@ private extension Substring {
     }
 }
 
-/// A mention chip in rendered text: who, and whether it is you, which the app draws in accent.
+/// A mention chip in rendered text: who, whether it is you (accent), and whether they aren't a
+/// member of the room or thread (greyed, apron-web #318).
 public struct MentionChip: Hashable, Sendable {
     public var userID: String
     public var isYou: Bool
+    public var isAbsent = false
 }
 
 /// Marks a mention in rendered text (`MessageText.attributed`).
