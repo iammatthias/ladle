@@ -17,7 +17,8 @@ public struct QueuedMessage: Hashable, Sendable {
 /// it, else on the next sign-in as the same user, in the order you did it (apron-web #338, #350).
 /// It keeps its `requestID` across reconnects and relaunches, so a server that deduplicates does
 /// it once (§1.2); Retry after a refusal asks again under a new one, as apron-web does, since a
-/// server may answer a repeated id from what it remembers.
+/// server may answer a repeated id from what it remembers. Retry after no answer asks again as
+/// the same request, since it may have gone through.
 public struct QueuedAction: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         case message(QueuedMessage)
@@ -39,7 +40,7 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
     public enum State: Hashable, Sendable {
         /// Waiting, or going now.
         case sending
-        /// Refused, with the reason; it waits for Retry or Discard.
+        /// Refused, or unanswered too many times, with the reason; it waits for Retry or Discard.
         case failed(String)
         /// A message logged under this `message_id`, as its request's result named it.
         case sent(LogID)
@@ -289,13 +290,11 @@ extension ServerSession {
         enqueue(.message(QueuedMessage(roomID: roomID, text: text, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)))
     }
 
-    /// Asks again for a refused action, as a new request.
+    /// Asks again for a failed action: a refused one as a new request, one never answered as the
+    /// same request, since it may have gone through (§1.2).
     public func retry(_ id: String) {
         guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
-        if outbox[index].isFailed {
-            outbox[index].requestID = "q-" + environment.makeRequestID()
-            outbox[index].sentParams = nil
-        }
+        if outbox[index].isFailed, outbox[index].sentParams == nil { outbox[index].requestID = "q-" + environment.makeRequestID() }
         outbox[index].state = .sending
         Task { await drainOutbox() }
     }
@@ -431,15 +430,22 @@ extension ServerSession {
         Task { await drainOutbox() }
     }
 
-    /// Sends queued actions one at a time, in order. A dropped connection or a timeout leaves the
-    /// rest queued for the next sign-in.
+    /// How many times an action goes unanswered on a connection still up before it waits for
+    /// you, as apron-web's `AGAIN_TRIES`.
+    static let unansweredTries = 5
+
+    /// Sends queued actions one at a time, in order. A dropped connection leaves the rest queued
+    /// for the next sign-in. One not answered in time goes again at once as the same request, the
+    /// timeout being its wait, until `unansweredTries`; then it fails as that request, and the rest
+    /// go on.
     func drainOutbox() async {
         guard !drainingOutbox else { return }
         drainingOutbox = true
         defer { drainingOutbox = false }
+        var unanswered: [String: Int] = [:]
         while status == .signedIn, let action = outbox.first(where: { $0.state == .sending }) {
             guard action.userID == nil || action.userID == you?.userID else {
-                mark(action.id, .failed("Queued while signed in as someone else."))
+                refuse(action.id, "Queued while signed in as someone else.")
                 continue
             }
             do {
@@ -450,16 +456,19 @@ extension ServerSession {
                 let files = !(action.message?.attachments.isEmpty ?? true)
                 if error.retryAfter != nil, error.limitCategory == "upload" {
                     // Only uploads are paused, for as long as a day: the text behind it goes on.
-                    mark(action.id, .failed(error.message.isEmpty ? "This server takes no more uploads for now." : error.message))
+                    refuse(action.id, error.message.isEmpty ? "This server takes no more uploads for now." : error.message)
                 } else if let wait = error.retryAfter {
                     try? await environment.sleep(wait)
                 } else if error.code == RPCError.Code.tooLarge {
-                    mark(action.id, .failed(files ? "Too large for this server." : "Too long for this server."))
+                    refuse(action.id, files ? "Too large for this server." : "Too long for this server.")
                 } else {
-                    mark(action.id, .failed(error.message.isEmpty ? "The server refused it (\(error.code))." : error.message))
+                    refuse(action.id, error.message.isEmpty ? "The server refused it (\(error.code))." : error.message)
                 }
             } catch QueueRefusal.messageDeleted {
-                mark(action.id, .failed("That message was deleted."))
+                refuse(action.id, "That message was deleted.")
+            } catch Connection.Failure.timedOut {
+                unanswered[action.id, default: 0] += 1
+                if unanswered[action.id, default: 0] >= Self.unansweredTries { mark(action.id, .failed("No answer from the server.")) }
             } catch {
                 return
             }
@@ -575,6 +584,14 @@ extension ServerSession {
 
     func mark(_ id: String, _ state: QueuedAction.State) {
         if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].state = state }
+    }
+
+    /// Fails an action the server refused, or that can't go: it was not done, so it no longer
+    /// counts as gone, and Retry asks again as a new request.
+    private func refuse(_ id: String, _ reason: String) {
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox[index].state = .failed(reason)
+        outbox[index].sentParams = nil
     }
 
     func saveOutbox() {

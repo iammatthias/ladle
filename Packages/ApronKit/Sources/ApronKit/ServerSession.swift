@@ -87,6 +87,8 @@ public final class ServerSession {
         public var opening: OpeningTimes
         /// What Ladle sends a sign-in page as itself (§4.12.2).
         public var authorizationClient: AuthorizationClient
+        /// How long a request waits for its result. Real time, not `sleep`.
+        public var requestTimeout: Duration
 
         public init(
             makeTransport: @escaping @Sendable (ServerRecord) -> any FrameTransport,
@@ -109,10 +111,12 @@ public final class ServerSession {
             readLiveText: @escaping LiveTextRead = LiveTextFetch.live,
             writeLiveText: @escaping LiveTextWrite = LiveTextWriter.live,
             opening: OpeningTimes = OpeningTimes(),
-            authorizationClient: AuthorizationClient = .ladle
+            authorizationClient: AuthorizationClient = .ladle,
+            requestTimeout: Duration = Connection.defaultRequestTimeout
         ) {
             self.opening = opening
             self.authorizationClient = authorizationClient
+            self.requestTimeout = requestTimeout
             self.readLiveText = readLiveText
             self.writeLiveText = writeLiveText
             self.passkeyDomains = passkeyDomains
@@ -436,7 +440,8 @@ public final class ServerSession {
         var attempt = 0
         while !Task.isCancelled {
             status = .connecting
-            let connection = Connection(transport: environment.makeTransport(record), makeRequestID: environment.makeRequestID)
+            let connection = Connection(transport: environment.makeTransport(record), makeRequestID: environment.makeRequestID,
+                                        requestTimeout: environment.requestTimeout)
             var minimumDelay = Duration.zero
             var stayedUp = false
             var upgradeFailure: UpgradeFailure?

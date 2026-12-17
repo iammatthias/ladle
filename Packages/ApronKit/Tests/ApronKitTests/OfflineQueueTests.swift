@@ -28,9 +28,9 @@ final class OfflineQueueTests: ScriptedSessionCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func makeQueueSession() {
+    private func makeQueueSession(requestTimeout: Duration = Connection.defaultRequestTimeout) {
         let file = OutboxFile(directory: directory, id: UUID(uuidString: "00000000-0000-0000-0000-000000000009")!)
-        makeSession()
+        makeSession { $0.requestTimeout = requestTimeout }
         session = ServerSession(record: session.record, tokens: InMemoryTokenStore(), outboxFile: file, environment: session.environment)
     }
 
@@ -284,6 +284,37 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(again, frame, "it goes again as the same request (§1.2)")
         await answer(again, on: next, ["message_id": "501"])
         await eventually("sent") { session.outbox.map(\.state) == [.sent(LogID("501")!)] }
+    }
+
+    func testAnActionTheServerNeverAnswersGoesAgainAsItselfThenWaitsForYouAndTheRestGoesOn() async throws {
+        await session.stop()
+        makeQueueSession(requestTimeout: .milliseconds(100))
+        let quiet = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signIn(quiet)
+        func posts() async -> [JSONValue] {
+            await quiet.sentLog.map { try! JSONValue(parsing: $0) }.filter { $0["method"] == "message" }
+        }
+        session.post("unanswered", in: "general")
+        session.post("behind it", in: "general")
+
+        await eventually("the second message goes") { await posts().count == ServerSession.unansweredTries + 1 }
+        let sends = await posts()
+        let first = sends[0]
+        XCTAssertEqual(first["params"]?["body"]?["text"], "unanswered")
+        XCTAssertEqual(Array(sends.prefix(ServerSession.unansweredTries)), Array(repeating: first, count: ServerSession.unansweredTries),
+                       "each time the same request (§1.2)")
+        XCTAssertEqual(sends.last?["params"]?["body"]?["text"], "behind it", "the rest goes on")
+        XCTAssertEqual(session.words(for: session.outbox[0]), "Not sent. No answer from the server.")
+        await quiet.deliver(["id": sends.last!["id"]!, "result": ["message_id": "300"]])
+        await eventually("the second sent") { session.outbox.last?.sentID == LogID("300") }
+
+        session.retry(session.outbox[0].id)
+        await eventually("asked again") { await posts().count == ServerSession.unansweredTries + 2 }
+        let retried = await posts().last
+        XCTAssertEqual(retried, first, "it may have gone through, so Retry asks as the same request")
+        await quiet.deliver(["id": first["id"]!, "result": ["message_id": "301"]])
+        await eventually("sent") { session.outbox.allSatisfy { $0.sentID != nil } }
     }
 
     func testAnActionThatWentOnceGoesAgainUnchangedAfterADrop() async throws {
