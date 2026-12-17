@@ -39,23 +39,40 @@ final class PasskeysTests: XCTestCase {
         XCTAssertEqual(refusal(["rpId": "apron.chat"], .login, server: "wss://server.apron.chat/"), "Invalid passkey options from server")
     }
 
-    func testAParentDomainThatIsAPublicSuffixIsRefused() throws {
-        XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "ts.net"], .login, server: "wss://box.tail1234.ts.net/"),
-                       "This server (box.tail1234.ts.net) asked for a passkey for ts.net, which is not its own.")
-        XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "co.uk"], .login, server: "wss://chat.example.co.uk/"),
-                       "This server (chat.example.co.uk) asked for a passkey for co.uk, which is not its own.")
+    /// §4.10 refuses a parent RP ID that is a public suffix. Ladle carries no public suffix list:
+    /// a parent is taken only where this build lists it exactly among its associated domains,
+    /// which a public suffix's operator never is.
+    func testAParentRelyingPartyIsTakenOnlyWhereTheBuildListsItExactly() throws {
+        func parentRefusal(_ rpID: String, server: String, domains: String) -> String? {
+            do {
+                let options = try challenge(["challenge": "AAEC", "rpId": .string(rpID)], .login, server: server)
+                try options.check(domains: PasskeyDomains(domains), origin: "https://" + rpID)
+                return nil
+            } catch let error as PasskeyError {
+                return error.message
+            } catch {
+                return "\(error)"
+            }
+        }
+        XCTAssertEqual(parentRefusal("s3.amazonaws.com", server: "wss://tenant.s3.amazonaws.com/ws", domains: "*.amazonaws.com"),
+                       PasskeyDomains.unavailableWords(for: "s3.amazonaws.com"),
+                       "a public suffix no hand-kept list named, covered only by a wildcard")
+        XCTAssertEqual(parentRefusal("co.uk", server: "wss://chat.example.co.uk/", domains: "*.co.uk"),
+                       PasskeyDomains.unavailableWords(for: "co.uk"))
+        XCTAssertEqual(parentRefusal("eu.example.org", server: "wss://chat.eu.example.org/", domains: "*.example.org"),
+                       PasskeyDomains.unavailableWords(for: "eu.example.org"),
+                       "a wildcard doesn't vouch for a parent")
+        XCTAssertEqual(parentRefusal("apron.chat", server: "wss://server.apron.chat/", domains: ""), PasskeyDomains.unavailableWords(for: "apron.chat"),
+                       "an honest parent this build doesn't list says where passkeys work instead")
+        XCTAssertNil(parentRefusal("example.co.uk", server: "wss://chat.example.co.uk/", domains: "example.co.uk"))
+        XCTAssertNil(parentRefusal("tail1234.ts.net", server: "wss://box.tail1234.ts.net/", domains: "Tail1234.ts.net"))
+        XCTAssertNil(parentRefusal("chat.example.org", server: "wss://chat.example.org/", domains: "*.example.org"),
+                     "the server's own host needs no exact listing")
+        XCTAssertNil(parentRefusal("github.io", server: "wss://github.io/", domains: "github.io"), "the server's own host is its RP ID whatever it is")
         XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "example"], .login, server: "wss://chat.example/"),
                        "This server (chat.example) asked for a passkey for example, which is not its own.", "a top-level domain")
-        XCTAssertEqual(try challenge(["challenge": "AAEC", "rpId": "example.co.uk"], .login, server: "wss://chat.example.co.uk/").rpID, "example.co.uk")
-        XCTAssertEqual(try challenge(["challenge": "AAEC", "rpId": "tail1234.ts.net"], .login, server: "wss://box.tail1234.ts.net/").rpID, "tail1234.ts.net")
-        XCTAssertEqual(try challenge(["challenge": "AAEC", "rpId": "github.io"], .login, server: "wss://github.io/").rpID, "github.io",
-                       "the server's own host is its RP ID whatever it is")
         XCTAssertEqual(refusal(["challenge": "AAEC", "rpId": "0.1"], .login, server: "wss://10.0.0.1/"),
                        "This server (10.0.0.1) asked for a passkey for 0.1, which is not its own.", "an IP address has no parent domain")
-        XCTAssertTrue(PublicSuffix.contains("github.io"))
-        XCTAssertTrue(PublicSuffix.contains("com.au"))
-        XCTAssertFalse(PublicSuffix.contains("apron.chat"))
-        XCTAssertFalse(PublicSuffix.contains("localhost"), "a loopback host, which WebAuthn takes as an RP ID")
     }
 
     func testRegistrationOptionsGiveTheUserHandleTheExclusionsAndTheChallenge() throws {

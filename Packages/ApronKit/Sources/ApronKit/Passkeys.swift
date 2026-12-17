@@ -93,6 +93,11 @@ public struct PasskeyDomains: Hashable, Sendable {
         }
     }
 
+    /// Whether `domain` is one of the list's own entries, not one a `*.` entry covers.
+    public func lists(_ domain: String) -> Bool {
+        domains.contains(domain.lowercased())
+    }
+
     /// Whether a passkey for the server at `url` could be asked for: its host, or a domain the
     /// host is under, is covered. The RP ID itself comes only with a ceremony's begin step.
     public func covers(server url: URL) -> Bool {
@@ -137,6 +142,8 @@ public struct PasskeyChallenge: Hashable, Sendable {
     public var challengeID: String
     /// Lowercased, and checked to be the server's host or a domain it is under.
     public var rpID: String
+    /// The server's host, lowercased.
+    public var host: String
     public var challenge: Data
     /// Registration only.
     public var user: User?
@@ -165,6 +172,7 @@ public struct PasskeyChallenge: Hashable, Sendable {
         self.action = action
         self.challengeID = challengeID
         self.rpID = rpID
+        self.host = host
         self.challenge = challenge
         if action == .register {
             guard let user = publicKey["user"], let id = user["id"]?.stringValue.flatMap(Base64URL.decode) else {
@@ -181,18 +189,26 @@ public struct PasskeyChallenge: Hashable, Sendable {
         allowedCredentials = ids(publicKey["allowCredentials"])
     }
 
-    /// §4.10: the RP ID is the server's host, or a domain the host is under that is not a public
-    /// suffix. An IP address has no domain above it.
+    /// §4.10: the RP ID is the server's host, or a domain the host is under. An IP address has
+    /// no domain above it, and a top-level domain is never one. Whether a parent is a public
+    /// suffix waits for `check`, which knows the build's domains.
     static func belongs(_ rpID: String, to host: String) -> Bool {
         guard !rpID.isEmpty else { return false }
         if rpID == host { return true }
         let isAddress = host.contains(":") || host.split(separator: ".").allSatisfy { $0.allSatisfy(\.isNumber) }
-        return !isAddress && host.hasSuffix("." + rpID) && !PublicSuffix.contains(rpID)
+        return !isAddress && rpID.contains(".") && host.hasSuffix("." + rpID)
     }
 
-    /// The checks before the system sheet opens, after the RP ID's: the app must be associated
-    /// with the domain, and the connection's origin must be the one the platform signs.
+    /// The checks before the system sheet opens, after the RP ID's: a parent RP ID must be listed
+    /// exactly among the build's associated domains, the app must be associated with the domain,
+    /// and the connection's origin must be the one the platform signs.
+    ///
+    /// §4.10 refuses a parent that is a public suffix. Apple has no public suffix API, and a
+    /// hand-kept list misses most of the real one (`s3.amazonaws.com`), so Ladle takes a parent
+    /// only where the owner named it for this build: a public suffix's operator serves no
+    /// association file for Ladle, and a `*.` entry never vouches for one.
     public func check(domains: PasskeyDomains, origin: String) throws {
+        if rpID != host, !domains.lists(rpID) { throw PasskeyError.notAssociated(rpID: rpID) }
         guard domains.covers(rpID) else { throw PasskeyError.notAssociated(rpID: rpID) }
         let expected = "https://" + rpID
         guard origin.lowercased().trimmingSuffix("/") == expected else {
@@ -213,32 +229,6 @@ extension String {
     fileprivate func trimmingSuffix(_ suffix: String) -> String {
         hasSuffix(suffix) ? String(dropLast(suffix.count)) : self
     }
-}
-
-/// Whether a domain is a public suffix, under which anyone can register a name, so a passkey
-/// for it would be one for every site there (§4.10). Apple has no public suffix API, and the
-/// full list is a large file that changes weekly; this is a rule plus the suffixes a chat server
-/// is likely to sit under. A top-level domain is one (`localhost` aside, which WebAuthn takes as
-/// an RP ID), as is a country's second level such as `co.uk`, and the listed hosting domains.
-public enum PublicSuffix {
-    public static func contains(_ domain: String) -> Bool {
-        let labels = domain.lowercased().split(separator: ".", omittingEmptySubsequences: false)
-        if labels.count == 1 { return labels[0] != "localhost" }
-        if labels.count == 2, labels[1].count == 2, countrySecondLevels.contains(String(labels[0])) { return true }
-        return hosting.contains(domain.lowercased())
-    }
-
-    /// The second levels countries register names under, such as `co.uk`, `com.au` and `ne.jp`.
-    static let countrySecondLevels: Set<String> = ["ac", "co", "com", "edu", "go", "gob", "gov", "gv", "ltd", "mil", "ne", "net", "nom", "or", "org", "plc", "sch"]
-
-    /// Hosting and tunnel domains from the Public Suffix List's private section that a server
-    /// may run under.
-    static let hosting: Set<String> = [
-        "amazonaws.com", "appspot.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "codeberg.page", "deno.dev",
-        "duckdns.org", "firebaseapp.com", "fly.dev", "github.io", "gitlab.io", "glitch.me", "herokuapp.com", "netlify.app",
-        "ngrok-free.app", "ngrok.app", "ngrok.io", "onrender.com", "pages.dev", "r2.dev", "railway.app", "repl.co",
-        "supabase.co", "surge.sh", "trycloudflare.com", "ts.net", "vercel.app", "web.app", "workers.dev",
-    ]
 }
 
 /// What the platform hands back, as raw bytes, and its WebAuthn JSON for the finish step.
