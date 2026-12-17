@@ -2,9 +2,10 @@ import Foundation
 import Observation
 
 /// The room and thread descriptions put away with their ×, as apron-web's `hideDescription`: each
-/// by server and `room_id` (`DraftKey`), as a fingerprint of the text put away, so an edited
-/// description pins itself again. The newest 200 are kept, in `hidden-descriptions.json` beside
-/// `servers.json`; a file that cannot be read keeps none.
+/// by server and `room_id` (`DraftKey`), until Show Description brings it back. An edit leaves it
+/// put away (#292): the fingerprint of the text put away tells that it has been updated since.
+/// The newest 200 are kept, in `hidden-descriptions.json` beside `servers.json`; a file that
+/// cannot be read keeps none.
 @MainActor
 @Observable
 public final class HiddenDescriptions {
@@ -25,12 +26,23 @@ public final class HiddenDescriptions {
         }
     }
 
-    /// Whether the description was put away as it now reads.
-    public func isHidden(_ key: DraftKey, description: String) -> Bool {
-        entries.last { $0.key == key }?.fingerprint == Self.fingerprint(description)
+    /// Whether the description is put away, whatever it reads now.
+    public func isHidden(_ key: DraftKey) -> Bool {
+        entries.contains { $0.key == key }
     }
 
-    /// Puts the description away until it is edited or shown again.
+    /// Whether a description put away has been edited since: it no longer reads as it did.
+    public func isUpdated(_ key: DraftKey, description: String) -> Bool {
+        entries.last { $0.key == key }.map { $0.fingerprint != Self.fingerprint(description) } ?? false
+    }
+
+    /// Your own edit isn't news to you: a description put away is recorded as it now reads.
+    public func acknowledge(_ key: DraftKey, description: String) {
+        guard isHidden(key) else { return }
+        hide(key, description: description)
+    }
+
+    /// Puts the description away, as it now reads, until it is shown again.
     public func hide(_ key: DraftKey, description: String) {
         entries.removeAll { $0.key == key }
         entries.append((key, Self.fingerprint(description)))

@@ -9,33 +9,40 @@ final class RoomHeaderTests: XCTestCase {
         XCTAssertEqual(HiddenDescriptions.fingerprint(""), "ztntfp")
     }
 
-    func testADescriptionPutAwayStaysAwayUntilItIsEditedOrShownAndOutlivesALaunch() throws {
+    func testADescriptionPutAwayStaysAwayUntilItIsShownAndOutlivesALaunch() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = UUID(), key = DraftKey(server: server, roomID: "general")
         let hidden = HiddenDescriptions(directory: directory)
-        XCTAssertFalse(hidden.isHidden(key, description: "Ship Friday"))
+        XCTAssertFalse(hidden.isHidden(key))
         hidden.hide(key, description: "Ship Friday")
-        XCTAssertTrue(hidden.isHidden(key, description: "Ship Friday"))
-        XCTAssertFalse(hidden.isHidden(key, description: "Ship Monday"), "an edit pins it again")
-        XCTAssertFalse(hidden.isHidden(DraftKey(server: UUID(), roomID: "general"), description: "Ship Friday"), "by server")
+        XCTAssertTrue(hidden.isHidden(key))
+        XCTAssertFalse(hidden.isUpdated(key, description: "Ship Friday"))
+        XCTAssertTrue(hidden.isUpdated(key, description: "Ship Monday"), "an edit leaves it put away, updated (#292)")
+        XCTAssertFalse(hidden.isHidden(DraftKey(server: UUID(), roomID: "general")), "by server")
+
+        hidden.acknowledge(key, description: "Ship Monday")
+        XCTAssertFalse(hidden.isUpdated(key, description: "Ship Monday"), "your own edit isn't news")
+        hidden.acknowledge(DraftKey(server: server, roomID: "random"), description: "x")
+        XCTAssertFalse(hidden.isHidden(DraftKey(server: server, roomID: "random")), "acknowledging puts nothing away")
 
         let relaunched = HiddenDescriptions(directory: directory)
-        XCTAssertTrue(relaunched.isHidden(key, description: "Ship Friday"))
+        XCTAssertTrue(relaunched.isHidden(key))
+        XCTAssertTrue(relaunched.isUpdated(key, description: "Ship Friday"))
         relaunched.show(key)
-        XCTAssertFalse(HiddenDescriptions(directory: directory).isHidden(key, description: "Ship Friday"))
+        XCTAssertFalse(HiddenDescriptions(directory: directory).isHidden(key))
 
         relaunched.hide(key, description: "Ship Friday")
         relaunched.removeAll(server: server)
-        XCTAssertFalse(relaunched.isHidden(key, description: "Ship Friday"), "gone with its server")
+        XCTAssertFalse(relaunched.isHidden(key), "gone with its server")
     }
 
     func testOnlyTheNewestTwoHundredAreKept() {
         let hidden = HiddenDescriptions()
         let server = UUID()
         for index in 0 ... 200 { hidden.hide(DraftKey(server: server, roomID: "r\(index)"), description: "d") }
-        XCTAssertFalse(hidden.isHidden(DraftKey(server: server, roomID: "r0"), description: "d"))
-        XCTAssertTrue(hidden.isHidden(DraftKey(server: server, roomID: "r1"), description: "d"))
+        XCTAssertFalse(hidden.isHidden(DraftKey(server: server, roomID: "r0")))
+        XCTAssertTrue(hidden.isHidden(DraftKey(server: server, roomID: "r1")))
         XCTAssertEqual(HiddenDescriptions.limit, 200)
     }
 

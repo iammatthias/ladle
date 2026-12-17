@@ -117,14 +117,14 @@ struct TimelineView: View {
 
     private var draftKey: DraftKey { DraftKey(server: session.record.id, roomID: roomID) }
 
-    /// The room's or thread's description, pinned under the header until its × puts it away, and
-    /// again once it is edited, as apron-web's.
+    /// The room's or thread's description, pinned under the header until its × puts it away; an
+    /// edit leaves it put away (#292), and Show Description says it was updated.
     private var pinnedDescription: String? {
-        session.roomDescription(roomID).flatMap { hidden.isHidden(draftKey, description: $0) ? nil : $0 }
+        session.roomDescription(roomID).flatMap { hidden.isHidden(draftKey) ? nil : $0 }
     }
 
     private var descriptionPutAway: Bool {
-        session.roomDescription(roomID).map { hidden.isHidden(draftKey, description: $0) } ?? false
+        session.roomDescription(roomID) != nil && hidden.isHidden(draftKey)
     }
 
     /// What the composer writes: the open edit, else this room's kept draft. Ending the edit (a
@@ -438,6 +438,7 @@ struct TimelineView: View {
                 guard title != session.editableTitle(of: roomID).trimmingCharacters(in: .whitespacesAndNewlines)
                     || description != (session.roomDescription(roomID) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                 try await session.editRoom(roomID, title: title, description: description)
+                hidden.acknowledge(draftKey, description: description)
             }
         }
         .sheet(item: $profile) { request in
@@ -705,7 +706,8 @@ struct TimelineView: View {
                         Button("Copy Link to \(noun)", systemImage: "link") { copyLink(link) }
                     }
                     if descriptionPutAway {
-                        Button("Show Description", systemImage: "text.alignleft") { hidden.show(draftKey) }
+                        let updated = hidden.isUpdated(draftKey, description: session.roomDescription(roomID) ?? "")
+                        Button(updated ? "Show Updated Description" : "Show Description", systemImage: "text.alignleft") { hidden.show(draftKey) }
                     }
                     MuteActions(session: session, roomID: roomID, perform: perform)
                     if session.mayEdit(roomID) {
