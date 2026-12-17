@@ -1991,8 +1991,17 @@ public final class ServerSession {
     /// The rooms list's Rooms: `roomTree` without the top-level private rooms, which Private lists.
     public var publicRoomTree: [RoomNode] { roomTree.filter { !isPrivateRoom($0.roomID) } }
 
-    /// The rooms list's Private: the joined top-level private rooms (§4.2.4), with their threads.
-    public var privateRoomTree: [RoomNode] { roomTree.filter { isPrivateRoom($0.roomID) } }
+    /// The rooms list's Private: the joined top-level private rooms (§4.2.4), most recently active
+    /// first counting joined threads (apron-web #363), ties broken by the kept order.
+    public var privateRoomTree: [RoomNode] {
+        PrivateRooms.recentFirst(roomTree.filter { isPrivateRoom($0.roomID) }, latest: latestActivity(of:), isJoined: joinedRoomIDs.contains)
+    }
+
+    /// The newest `log_id` known in the room itself: its newest loaded message or the server's
+    /// `latest_log_id`, whichever is newer; nil when neither is known.
+    func latestActivity(of roomID: String) -> LogID? {
+        [timeline(roomID).map(\.logID).max(), store.latestLogID(of: roomID)].compactMap { $0 }.max()
+    }
 
     /// The room you are reading before joining, as the open room the rooms list shows under
     /// Other Rooms, as apron-web marks it open there (#192): `open` or the room of the thread

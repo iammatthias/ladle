@@ -25,7 +25,7 @@ final class PrivateRoomsTests: XCTestCase {
 
     func testTheRoomsListKeepsPrivateRoomsInTheirOwnSection() async throws {
         let home = try await home()
-        XCTAssertEqual(home.privateRoomTree.map { home.title(of: $0.roomID) }, ["Ada Okafor", "Bram, Chiara", "Launch plan", "ops"])
+        XCTAssertEqual(home.privateRoomTree.map { home.title(of: $0.roomID) }, ["Launch plan", "Bram, Chiara", "Ada Okafor", "ops"])
         XCTAssertEqual(home.publicRoomTree.map { home.title(of: $0.roomID) }, ["design", "general", "kitchen", "markdown", "random", "remote"])
         XCTAssertEqual(home.faces(of: PreviewFixtures.groupRoomID).map(\.userID), ["bram", "chiara"])
         XCTAssertEqual(home.headerLine(PreviewFixtures.directRoomID, typing: nil, copied: false, descriptionPutAway: false),
@@ -33,6 +33,27 @@ final class PrivateRoomsTests: XCTestCase {
         XCTAssertEqual(home.headerLine(PreviewFixtures.groupRoomID, typing: nil, copied: false, descriptionPutAway: false),
                        .privateRoom("Only members can see this room"))
         XCTAssertNil(home.headerLine("ops", typing: nil, copied: false, descriptionPutAway: false), "a titled private room has no line")
+    }
+
+    func testPrivateRoomsSortMostRecentlyActiveFirstCountingJoinedThreads() {
+        let nodes = [
+            RoomNode(roomID: "a", threadIDs: []),
+            RoomNode(roomID: "b", threadIDs: ["t2"]),
+            RoomNode(roomID: "c", threadIDs: []),
+            RoomNode(roomID: "d", threadIDs: ["t1"]),
+            RoomNode(roomID: "e", threadIDs: []),
+        ]
+        let latest: [String: LogID] = ["a": LogID("9")!, "c": LogID("10")!, "d": LogID("2")!, "t1": LogID("12")!, "t2": LogID("20")!]
+        // "10" is newer than "9": log IDs compare numerically, not lexicographically; ties and quiet rooms keep the given order.
+        XCTAssertEqual(PrivateRooms.recentFirst(nodes, latest: { latest[$0] }, isJoined: { _ in false }).map(\.roomID),
+                       ["c", "a", "d", "b", "e"])
+        // A reply in a joined thread of d is its newest activity; an unjoined thread of b does not count.
+        XCTAssertEqual(PrivateRooms.recentFirst(nodes, latest: { latest[$0] }, isJoined: { $0 == "t1" }).map(\.roomID),
+                       ["d", "c", "a", "b", "e"])
+        // Ties in activity preserve the given device order.
+        let tied = [RoomNode(roomID: "x", threadIDs: []), RoomNode(roomID: "y", threadIDs: [])]
+        XCTAssertEqual(PrivateRooms.recentFirst(tied, latest: { _ in LogID("5") }, isJoined: { _ in false }).map(\.roomID),
+                       ["x", "y"])
     }
 
     func testTheConversationYouHaveWithSomeoneIsFoundAndMessageOpensIt() async throws {

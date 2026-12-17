@@ -87,8 +87,8 @@ final class RoomOrderTests: XCTestCase {
         XCTAssertEqual(titles(), ["remote", "design", "general", "kitchen", "random", "markdown"], "List.onMove's offsets")
         home.moveRooms(home.publicRoomTree.map(\.roomID), fromOffsets: IndexSet(integer: 0), toOffset: 6)
         XCTAssertEqual(titles(), ["design", "general", "kitchen", "random", "markdown", "remote"])
-        XCTAssertEqual(home.privateRoomTree.map { home.title(of: $0.roomID) }, ["Ada Okafor", "Bram, Chiara", "Launch plan", "ops"],
-                       "Private keeps its own rooms in the one order")
+        XCTAssertEqual(home.privateRoomTree.map { home.title(of: $0.roomID) }, ["Launch plan", "Bram, Chiara", "Ada Okafor", "ops"],
+                       "Private lists its rooms most recently active first (#363)")
     }
 
     func testAFoldedSectionShowsTheRoomsWithNewsAndTheOneOpen() async throws {

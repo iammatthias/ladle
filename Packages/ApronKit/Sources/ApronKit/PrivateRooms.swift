@@ -5,6 +5,30 @@ import Foundation
 /// starting one, adding people, and what a room someone else added you to says. Everything goes
 /// by `private: true` and `parent_room_id`, never by a `room_id`, which is opaque (§2.4).
 
+/// Helpers for the Private rooms section.
+public enum PrivateRooms {
+    /// apron-web's `recentFirst` (#363): most recently active first, by the newest `log_id`
+    /// known in the room or in a joined thread of it. Rooms with none known go last; ties keep
+    /// the order given (the one kept on this device).
+    public static func recentFirst(_ nodes: [RoomNode], latest: (String) -> LogID?, isJoined: (String) -> Bool) -> [RoomNode] {
+        let keyed = nodes.enumerated().map { index, node -> (node: RoomNode, at: LogID?, index: Int) in
+            var at = latest(node.roomID)
+            for thread in node.threadIDs where isJoined(thread) {
+                if let threadAt = latest(thread), at.map({ threadAt > $0 }) ?? true { at = threadAt }
+            }
+            return (node, at, index)
+        }
+        return keyed.sorted { lhs, rhs in
+            if lhs.at != rhs.at {
+                guard let left = lhs.at else { return false }
+                guard let right = rhs.at else { return true }
+                return left > right
+            }
+            return lhs.index < rhs.index
+        }.map(\.node)
+    }
+}
+
 /// Someone who couldn't be added to a room, with the server's words why.
 public struct Refusal: Hashable, Sendable {
     public let userID: String

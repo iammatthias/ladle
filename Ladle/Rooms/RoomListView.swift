@@ -117,7 +117,7 @@ struct RoomListView: View {
                         .accessibilityElement()
                         .accessibilityLabel(session.startingWords)
                 } else {
-                    rooms(session.publicRoomTree, folded: roomsFolded)
+                    rooms(session.publicRoomTree, folded: roomsFolded, movable: true)
                     // New rooms asked for while away, until they are made.
                     ForEach(session.queuedRooms) { action in
                         QueuedActionLine(session: session, action: action)
@@ -154,7 +154,7 @@ struct RoomListView: View {
             // Shown with private rooms in it, or empty, for its +, where you could start one.
             if !session.privateRoomTree.isEmpty || session.mayStartPrivate {
                 Section {
-                    rooms(session.privateRoomTree, folded: privateFolded)
+                    rooms(session.privateRoomTree, folded: privateFolded, movable: false)
                 } header: {
                     SectionFoldHead(title: "Private", folded: $privateFolded, canFold: !isReordering) {
                         if session.mayStartPrivate, !isReordering {
@@ -169,7 +169,7 @@ struct RoomListView: View {
             // The room read before joining, open, as the web's Other Rooms marks it (#192).
             if !isReordering, let reading = session.readingNode(open: selected) {
                 Section {
-                    rooms([reading], folded: false)
+                    rooms([reading], folded: false, movable: false)
                 } header: {
                     SectionHead(title: "Other Rooms").textCase(nil)
                 }
@@ -311,13 +311,17 @@ struct RoomListView: View {
 
     private var isReordering: Bool { reordering.isEditing }
 
-    /// A section's rooms in the order kept on this device; folded, those with news and the one
-    /// open. While reordering, every room, without its threads, each with its handle.
+    /// A section's rooms; folded, those with news and the one open. While reordering, every
+    /// room without its threads, movable sections with their handles (#151, #363).
     @ViewBuilder
-    private func rooms(_ nodes: [RoomNode], folded: Bool) -> some View {
+    private func rooms(_ nodes: [RoomNode], folded: Bool, movable: Bool) -> some View {
         if isReordering {
-            ForEach(nodes) { node in roomRow(node.roomID, isThread: false) }
-                .onMove { session.moveRooms(nodes.map(\.roomID), fromOffsets: $0, toOffset: $1) }
+            if movable {
+                ForEach(nodes) { node in roomRow(node.roomID, isThread: false) }
+                    .onMove { session.moveRooms(nodes.map(\.roomID), fromOffsets: $0, toOffset: $1) }
+            } else {
+                ForEach(nodes) { node in roomRow(node.roomID, isThread: false).moveDisabled(true) }
+            }
         } else {
             ForEach(session.shownRooms(nodes, folded: folded, open: selected)) { node in
                 roomRow(node.roomID, isThread: false)
@@ -327,14 +331,14 @@ struct RoomListView: View {
     }
 
     /// Option+↑ ↓ (and with Shift, past threads) open the row above or below the open one as
-    /// drawn (apron-web #212); on a row the keyboard is on they move it (#151), as the table has it.
+    /// drawn (apron-web #212); on a row in Rooms the keyboard is on they move it (#151, #363).
     private var roomKeys: some View {
         HiddenShortcuts(actions: Shortcuts.entries(in: .anywhere).flatMap(\.keys).map(\.action).filter {
             if case .room = $0 { true } else { false }
         }) { action in
             guard case .room(let step, let pastThreads) = action else { return }
-            // On a focused row the same chord is the table's `.moveRoom`.
-            if let focusedRow, !pastThreads {
+            // On a focused row in Rooms the same chord is the table's `.moveRoom`; Private rows step (#363).
+            if let focusedRow, !pastThreads, !session.isPrivateRoom(session.topLevelRoom(of: focusedRow)) {
                 moveRoom(focusedRow, by: step)
             } else if let next = RoomSteps.next(stepRows, open: selected, step: step, pastThreads: pastThreads) {
                 open(next)
@@ -358,9 +362,8 @@ struct RoomListView: View {
 
     private func moveRoom(_ rowID: String, by step: Int) {
         let roomID = session.topLevelRoom(of: rowID)
-        let isPrivate = session.isPrivateRoom(roomID)
-        let shown = session.shownRooms(isPrivate ? session.privateRoomTree : session.publicRoomTree,
-                                       folded: isPrivate ? privateFolded : roomsFolded, open: selected)
+        guard !session.isPrivateRoom(roomID) else { return }
+        let shown = session.shownRooms(session.publicRoomTree, folded: roomsFolded, open: selected)
         withAnimation { _ = session.moveRoom(roomID, by: step, among: shown.map(\.roomID)) }
     }
 
@@ -466,7 +469,9 @@ struct RoomListView: View {
         Button("Mark as Read", systemImage: "checkmark.message") { Task { await session.markAllRead(roomID) } }
             .disabled(session.status != .signedIn || session.readMark(of: roomID) == nil)
         if !isThread {
-            Button("Reorder Rooms", systemImage: "arrow.up.arrow.down") { withAnimation { reordering = .active } }
+            if !session.isPrivateRoom(roomID) {
+                Button("Reorder Rooms", systemImage: "arrow.up.arrow.down") { withAnimation { reordering = .active } }
+            }
             if selected.map(session.topLevelRoom(of:)) == roomID, !session.threadIDs(in: roomID).isEmpty {
                 let folded = session.threadsFolded(roomID)
                 Button(folded ? "Show All Threads" : "Fold Threads", systemImage: folded ? "list.bullet.indent" : "arrow.up.and.line.horizontal.and.arrow.down") {
