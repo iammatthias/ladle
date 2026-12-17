@@ -1,0 +1,533 @@
+import Foundation
+
+/// A message waiting to be sent (UX spec 4.2): what the composer sent, as `send` takes it.
+public struct QueuedMessage: Hashable, Sendable {
+    public let roomID: String
+    public let text: String
+    public let replyTo: LogID?
+    public let mentions: [String]
+    /// The `link` embeds built for its links (`DraftLinkPreviews`), sent before the uploads.
+    public var links: [Embed] = []
+    public let attachments: [Attachment]
+}
+
+/// Something you did that waits for the server: sent now when signed in with nothing ahead of
+/// it, else on the next sign-in as the same user, in the order you did it (apron-web #338, #350).
+/// It keeps its request `id` across retries, reconnects and relaunches, so a server that
+/// deduplicates does it once (§1.2).
+public struct QueuedAction: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case message(QueuedMessage)
+        /// A save of your message as it will read (§4.4). `textOnly` saves `body.text` alone, an
+        /// editor's save of someone else's shared text (`ext:editors`).
+        case edit(MessageSnapshot, textOnly: Bool)
+        case delete(MessageSnapshot)
+        /// Your whole set of reactions on a message (§4.7).
+        case reactions(on: LogID, in: String, emojis: [String])
+        case join(String)
+        case leave(String)
+        /// A room's mute, or with no room your pause (§4.5); a nil end lifts it.
+        case mute(String?, MuteEnd?)
+    }
+
+    public enum State: Hashable, Sendable {
+        /// Waiting, or going now.
+        case sending
+        /// Refused, with the reason; it waits for Retry or Discard.
+        case failed(String)
+        /// A message logged under this `message_id`: the result named it, or its echo was recognized.
+        case sent(LogID)
+    }
+
+    public let id: String
+    public internal(set) var kind: Kind
+    /// Who did it; it goes only as that user.
+    public internal(set) var userID: String?
+    public let queuedAt: Date
+    public internal(set) var state: State
+    /// The params as the request first went, sent again unchanged under `id`: the same `id` with
+    /// other params is refused (§1.2). Nil until it went.
+    var sentParams: JSONValue?
+
+    /// The message it sends, for a message.
+    public var message: QueuedMessage? {
+        if case .message(let message) = kind { return message }
+        return nil
+    }
+
+    public var roomID: String? {
+        switch kind {
+        case .message(let message): message.roomID
+        case .edit(let snapshot, _), .delete(let snapshot): snapshot.roomID
+        case .reactions(_, let roomID, _): roomID
+        case .join(let roomID), .leave(let roomID): roomID
+        case .mute(let roomID, _): roomID
+        }
+    }
+
+    /// The message it changes: an edit's, a delete's or a reaction set's.
+    public var target: LogID? {
+        switch kind {
+        case .edit(let snapshot, _), .delete(let snapshot): snapshot.messageID
+        case .reactions(let messageID, _, _): messageID
+        default: nil
+        }
+    }
+
+    /// The `message_id` the server logged a message under, once known.
+    public var sentID: LogID? {
+        if case .sent(let id) = state { return id }
+        return nil
+    }
+
+    var isFailed: Bool {
+        if case .failed = state { return true }
+        return false
+    }
+
+    /// Waiting and never sent: a later change to the same thing may take its place.
+    var isMergeable: Bool { state == .sending && sentParams == nil }
+}
+
+/// What a room's row in the rooms list says of what you did there.
+public enum QueueMark: Hashable, Sendable {
+    case waiting
+    case refused
+
+    public var words: String {
+        switch self {
+        case .waiting: "Waiting to send"
+        case .refused: "Not sent"
+        }
+    }
+}
+
+/// The outbox on this device, one file per account (`ServerRecord.id`): `Outbox/<id>.json` beside
+/// `servers.json`, `{"actions": [...]}` in order, written whole and atomically on each change, so
+/// what waits survives a relaunch. It holds no token. A message with files and a sent message
+/// handing its row over are not kept: neither outlives the launch.
+public struct OutboxFile: Sendable {
+    public let url: URL
+
+    public init(directory: URL, id: UUID) {
+        url = directory.appending(path: "Outbox").appending(path: id.uuidString + ".json")
+    }
+
+    func read() -> [QueuedAction] {
+        guard let data = try? Data(contentsOf: url), let json = try? JSONValue(parsing: data) else { return [] }
+        return (json["actions"]?.arrayValue ?? []).compactMap(QueuedAction.init(kept:))
+    }
+
+    func write(_ actions: [QueuedAction]) {
+        let kept = actions.compactMap(\.kept)
+        guard !kept.isEmpty else { return remove() }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONValue.object(["actions": .array(kept)]).serializedData().write(to: url, options: .atomic)
+    }
+
+    public func remove() { try? FileManager.default.removeItem(at: url) }
+}
+
+extension QueuedAction {
+    /// The action as `OutboxFile` keeps it, or nil when it is not kept.
+    var kept: JSONValue? {
+        var fields: [String: JSONValue] = ["id": .string(id), "queued_at": .number(String(Int(queuedAt.timeIntervalSince1970 * 1000)))]
+        fields["user_id"] = userID.map(JSONValue.string)
+        switch state {
+        case .sending: break
+        case .failed(let reason): fields["failed"] = .string(reason)
+        case .sent: return nil
+        }
+        fields["sent_params"] = sentParams
+        switch kind {
+        case .message(let message):
+            guard message.attachments.isEmpty else { return nil }
+            fields["kind"] = "message"
+            fields["room_id"] = .string(message.roomID)
+            fields["text"] = .string(message.text)
+            fields["reply_to"] = message.replyTo?.json
+            fields["mentions"] = .array(message.mentions.map(JSONValue.string))
+            fields["links"] = .array(message.links.map(\.json))
+        case .edit(let snapshot, let textOnly):
+            fields["kind"] = "edit"
+            fields["snapshot"] = snapshot.json
+            fields["text_only"] = .bool(textOnly)
+        case .delete(let snapshot):
+            fields["kind"] = "delete"
+            fields["snapshot"] = snapshot.json
+        case .reactions(let messageID, let roomID, let emojis):
+            fields["kind"] = "reactions"
+            fields["message_id"] = messageID.json
+            fields["room_id"] = .string(roomID)
+            fields["emojis"] = .array(emojis.map(JSONValue.string))
+        case .join(let roomID):
+            fields["kind"] = "join"
+            fields["room_id"] = .string(roomID)
+        case .leave(let roomID):
+            fields["kind"] = "leave"
+            fields["room_id"] = .string(roomID)
+        case .mute(let roomID, let end):
+            fields["kind"] = "mute"
+            fields["room_id"] = roomID.map(JSONValue.string)
+            switch end {
+            case nil: fields["until"] = false
+            case .untilChanged?: fields["until"] = true
+            case .at(let date)?: fields["until"] = .number(String(Int(date.timeIntervalSince1970 * 1000)))
+            }
+        }
+        return .object(fields)
+    }
+
+    init?(kept json: JSONValue) {
+        guard let id = json["id"]?.stringValue, let millis = json["queued_at"]?.doubleValue else { return nil }
+        let roomID = json["room_id"]?.stringValue
+        let snapshot: MessageSnapshot? = if let value = json["snapshot"], case .snapshot(let message, _) = MessageFrame(params: value) { message } else { nil }
+        switch json["kind"]?.stringValue {
+        case "message":
+            guard let roomID, let text = json["text"]?.stringValue else { return nil }
+            kind = .message(QueuedMessage(roomID: roomID, text: text, replyTo: LogID(json["reply_to"]),
+                                          mentions: json["mentions"]?.arrayValue?.compactMap(\.stringValue) ?? [],
+                                          links: json["links"]?.arrayValue?.compactMap(Embed.init) ?? [], attachments: []))
+        case "edit":
+            guard let snapshot else { return nil }
+            kind = .edit(snapshot, textOnly: json["text_only"]?.boolValue ?? false)
+        case "delete":
+            guard let snapshot else { return nil }
+            kind = .delete(snapshot)
+        case "reactions":
+            guard let roomID, let messageID = LogID(json["message_id"]), let emojis = json["emojis"]?.arrayValue else { return nil }
+            kind = .reactions(on: messageID, in: roomID, emojis: emojis.compactMap(\.stringValue))
+        case "join":
+            guard let roomID else { return nil }
+            kind = .join(roomID)
+        case "leave":
+            guard let roomID else { return nil }
+            kind = .leave(roomID)
+        case "mute":
+            let end: MuteEnd? = switch json["until"] {
+            case .bool(true): .untilChanged
+            case .number(let text): Double(text).map { .at(Date(timeIntervalSince1970: $0 / 1000)) }
+            default: nil
+            }
+            kind = .mute(roomID, end)
+        default:
+            return nil
+        }
+        self.id = id
+        userID = json["user_id"]?.stringValue
+        queuedAt = Date(timeIntervalSince1970: millis / 1000)
+        state = json["failed"]?.stringValue.map(State.failed) ?? .sending
+        sentParams = json["sent_params"]
+    }
+}
+
+/// The outbox (UX spec 4.2, apron-web #338 and #350). What you do while away, or while earlier
+/// actions still wait, joins it, shows at once where it will be (`timeline`, `shownReactions`,
+/// `mute(of:)`), and goes once signed in again as the same user, one action at a time, in order.
+///
+/// Changes to the same thing merge while they wait and have never gone: one reaction set per
+/// message, dropped once it is back to what the server holds; a second edit replaces the first; a
+/// delete drops the edits and reactions waiting for its message; a mute replaces the one waiting
+/// for the same room; a join and a leave of the same room cancel out. Once an action went, its
+/// params are fixed (§1.2), so a later change queues after it.
+///
+/// As each goes: an edit or a reaction on a message deleted meanwhile fails with that reason; a
+/// delete of a message already deleted, a join of a room already joined, a leave of a room not
+/// joined, or a mute whose time is over, is dropped as done. A refusal keeps the action, failed,
+/// with the server's words, for Retry or Discard; the rest go on. A dropped connection leaves it
+/// to go again under its id at the next sign-in.
+extension ServerSession {
+    /// Away as an account this device signs back in to: what you do now waits for that sign-in.
+    public var queuesWhileAway: Bool { isAway && (resumable || keptSignIn) }
+
+    /// Whether what you do now goes, at once or queued: signed in, or away as an account this
+    /// device signs back in to.
+    public var acts: Bool { status == .signedIn || queuesWhileAway }
+
+    /// Whether the server offers `capability`, or, away before this launch has heard from it, is
+    /// taken to: a refusal then shows on the queued action.
+    public func offers(_ capability: String) -> Bool { server?.has(capability) ?? queuesWhileAway }
+
+    /// Whether an action asked for now joins the outbox rather than going at once.
+    var queuesNow: Bool {
+        guard status == .signedIn else { return queuesWhileAway }
+        return outbox.contains { $0.state == .sending }
+    }
+
+    /// Queues a message and sends it now if signed in, or on the next sign-in as the same user.
+    /// Commands are not queued: they need a connection (UX spec 4.2).
+    public func post(_ text: String, in roomID: String, replyTo: LogID? = nil, mentions: [String] = [], links: [Embed] = [],
+                     attachments: [Attachment] = []) {
+        enqueue(.message(QueuedMessage(roomID: roomID, text: text, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)))
+    }
+
+    public func retry(_ id: String) {
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox[index].state = .sending
+        Task { await drainOutbox() }
+    }
+
+    /// The action going now, which can't be taken back.
+    public var inFlightAction: String? { inFlight }
+
+    /// Takes a queued action back. Not the one going now, which the server may already have done.
+    public func discard(_ id: String) {
+        guard id != inFlight else { return }
+        outbox.removeAll { $0.id == id }
+    }
+
+    /// The edit, delete and reaction actions waiting for a message, oldest first.
+    public func queued(on messageID: LogID) -> [QueuedAction] {
+        outbox.filter { $0.target == messageID }
+    }
+
+    /// The joins, leaves and mutes waiting for a room, oldest first.
+    public func queuedRoomActions(_ roomID: String) -> [QueuedAction] {
+        outbox.filter { action in
+            switch action.kind {
+            case .join(roomID), .leave(roomID), .mute(roomID?, _): true
+            default: false
+            }
+        }
+    }
+
+    /// Your pause or resume waiting to go, if any.
+    public var queuedPause: QueuedAction? {
+        outbox.last { if case .mute(nil, _) = $0.kind { true } else { false } }
+    }
+
+    /// Whether anything you did in a room or its threads still waits: the rooms list marks it.
+    public func hasQueued(in roomID: String) -> Bool { queueMark(in: roomID) != nil }
+
+    /// What the rooms list marks on a room's row for what you did there or in its threads: a
+    /// refusal that needs you, else something still waiting; nil when nothing is.
+    public func queueMark(in roomID: String) -> QueueMark? {
+        let here = outbox.filter { action in
+            guard action.sentID == nil, let room = action.roomID else { return false }
+            return room == roomID || store.room(room)?.parentRoomID == roomID
+        }
+        if here.contains(where: \.isFailed) { return .refused }
+        return here.isEmpty ? nil : .waiting
+    }
+
+    /// What a queued action's row says: going now, waiting for the connection, or refused.
+    public func words(for action: QueuedAction) -> String {
+        let (going, later, refused): (String, String, String) = switch action.kind {
+        case .message: ("Sending…", "Sends", "Not sent.")
+        case .edit: ("Saving…", "Saves", "Not saved.")
+        case .delete: ("Deleting…", "Deletes", "Not deleted.")
+        case .reactions: ("Reacting…", "Reacts", "Reaction not sent.")
+        case .join: ("Joining…", "Joins", "Not joined.")
+        case .leave: ("Leaving…", "Leaves", "Not left.")
+        case .mute(nil, let end): ("Saving…", end == nil ? "Resumes" : "Pauses", "Not changed.")
+        case .mute(_, let end): ("Saving…", end == nil ? "Unmutes" : "Mutes", "Not changed.")
+        }
+        switch action.state {
+        case .failed(let reason): return "\(refused) \(reason)"
+        case .sent: return going
+        case .sending:
+            guard status != .signedIn else { return going }
+            return "\(later) once \(isOffline ? "you’re back online" : "reconnected")"
+        }
+    }
+
+    /// Your reactions on a message as the chips show them: the set waiting to go, else the
+    /// server's.
+    public func shownReactions(on messageID: LogID) -> [ReplayStore.ReactionSummary]? {
+        guard let you, let set = queuedReactions(on: messageID) else { return store.reactions(on: messageID) }
+        return store.reactions(on: messageID, replacing: (you.userID, set))
+    }
+
+    /// The reaction set waiting to go for a message, the latest not refused.
+    func queuedReactions(on messageID: LogID) -> [String]? {
+        for action in outbox.reversed() where !action.isFailed {
+            if case .reactions(messageID, _, let emojis) = action.kind { return emojis }
+        }
+        return nil
+    }
+
+    /// A message as an edit waiting to go will leave it, the latest not refused.
+    func queuedEdit(of messageID: LogID) -> MessageSnapshot? {
+        for action in outbox.reversed() where !action.isFailed {
+            if case .edit(let snapshot, _) = action.kind, snapshot.messageID == messageID { return snapshot }
+        }
+        return nil
+    }
+
+    /// A room's mute waiting to go, the latest not refused: `.some(nil)` is an unmute.
+    func queuedMute(of roomID: String?) -> MuteEnd?? {
+        for action in outbox.reversed() where !action.isFailed {
+            if case .mute(roomID, let end) = action.kind { return .some(end) }
+        }
+        return nil
+    }
+
+    /// Adds an action, merging it with what waits for the same thing, and sends what can go.
+    func enqueue(_ kind: QueuedAction.Kind) {
+        switch kind {
+        case .reactions(let messageID, _, let emojis):
+            outbox.removeAll { $0.isMergeable && $0.target == messageID && { if case .reactions = $0.kind { true } else { false } }($0) }
+            let stored = you.map { you in store.reactionSets(on: messageID).first { $0.from.userID == you.userID }?.emojis ?? [] } ?? []
+            if queuedReactions(on: messageID) == nil, Set(emojis.map(ReactionEntry.key)) == Set(stored.map(ReactionEntry.key)) { return }
+        case .edit(let snapshot, _):
+            outbox.removeAll { $0.isMergeable && $0.target == snapshot.messageID && { if case .edit = $0.kind { true } else { false } }($0) }
+        case .delete(let snapshot):
+            outbox.removeAll { $0.isMergeable && $0.target == snapshot.messageID }
+        case .mute(let roomID, _):
+            outbox.removeAll { $0.isMergeable && { if case .mute(roomID, _) = $0.kind { true } else { false } }($0) }
+        case .join(let roomID), .leave(let roomID):
+            let opposite: QueuedAction.Kind = if case .join = kind { .leave(roomID) } else { .join(roomID) }
+            if let index = outbox.lastIndex(where: { $0.isMergeable && $0.kind == opposite }) {
+                outbox.remove(at: index)
+                return
+            }
+        case .message:
+            break
+        }
+        outbox.append(QueuedAction(id: "q-" + environment.makeRequestID(), kind: kind, userID: you?.userID,
+                                   queuedAt: environment.now(), state: .sending))
+        Task { await drainOutbox() }
+    }
+
+    /// Sends queued actions one at a time, in order. A dropped connection or a timeout leaves the
+    /// rest queued for the next sign-in.
+    func drainOutbox() async {
+        guard !drainingOutbox else { return }
+        drainingOutbox = true
+        defer { drainingOutbox = false }
+        while status == .signedIn, let action = outbox.first(where: { $0.state == .sending }) {
+            guard action.userID == nil || action.userID == you?.userID else {
+                mark(action.id, .failed("Queued while signed in as someone else."))
+                continue
+            }
+            do {
+                inFlight = action.id
+                defer { inFlight = nil }
+                try await go(action)
+            } catch let error as RPCError {
+                let files = !(action.message?.attachments.isEmpty ?? true)
+                if error.retryAfter != nil, error.limitCategory == "upload" {
+                    // Only uploads are paused, for as long as a day: the text behind it goes on.
+                    mark(action.id, .failed(error.message.isEmpty ? "This server takes no more uploads for now." : error.message))
+                } else if let wait = error.retryAfter {
+                    try? await environment.sleep(wait)
+                } else if error.code == RPCError.Code.tooLarge {
+                    mark(action.id, .failed(files ? "Too large for this server." : "Too long for this server."))
+                } else {
+                    mark(action.id, .failed(error.message.isEmpty ? "The server refused it (\(error.code))." : error.message))
+                }
+            } catch QueueRefusal.messageDeleted {
+                mark(action.id, .failed("That message was deleted."))
+            } catch {
+                return
+            }
+        }
+    }
+
+    private enum QueueRefusal: Error {
+        case messageDeleted
+    }
+
+    /// Sends one action, and takes it out of the outbox once done, or once there is nothing to do.
+    private func go(_ action: QueuedAction) async throws {
+        /// Nothing left to do: it went, or what it asked for is already so.
+        func done(went: Bool = true) {
+            outbox.removeAll { $0.id == action.id }
+            if went { queueSent += 1 }
+        }
+        switch action.kind {
+        case .message(let message):
+            let logged = try await send(message.text, in: message.roomID, replyTo: message.replyTo, mentions: message.mentions,
+                                        links: message.links, attachments: message.attachments, id: action.id)
+            // The server logged nothing (§3.5.1): there is no message to hand the row to.
+            if let logged {
+                mark(action.id, .sent(logged))
+                queueSent += 1
+            } else {
+                done()
+            }
+            return
+        case .edit(let snapshot, _):
+            if store.message(snapshot.messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
+        case .reactions(let messageID, _, _):
+            if store.message(messageID)?.isTombstone == true { throw QueueRefusal.messageDeleted }
+        case .delete(let snapshot):
+            if store.message(snapshot.messageID)?.isTombstone == true { return done(went: false) }
+        case .join(let roomID):
+            if joinedRoomIDs.contains(roomID) { return done(went: false) }
+            arrivals.mine(roomID)
+        case .leave(let roomID):
+            if !joinedRoomIDs.contains(roomID), store.room(roomID) != nil { return done(went: false) }
+        case .mute(_, let end):
+            if let end, !end.isActive(at: environment.now()) { return done(went: false) }
+        }
+        let (method, params) = action.sentParams.map { (Self.method(of: action.kind), $0) } ?? request(for: action.kind)
+        if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
+        // An edit shows as saved until its echo arrives, as a save sent at once does.
+        if case .edit(let snapshot, _) = action.kind, let stored = store.message(snapshot.messageID) {
+            pendingEdits[snapshot.messageID] = PendingEdit(base: stored.logID, shown: snapshot)
+        }
+        do {
+            _ = try await request(method, params, id: action.id)
+        } catch {
+            if case .edit(let snapshot, _) = action.kind, pendingEdits[snapshot.messageID]?.shown == snapshot { pendingEdits[snapshot.messageID] = nil }
+            throw error
+        }
+        done()
+    }
+
+    private static func method(of kind: QueuedAction.Kind) -> String {
+        switch kind {
+        case .message: "message"
+        case .edit, .delete: "message"
+        case .reactions: "reactions"
+        case .join: "room_join"
+        case .leave: "room_leave"
+        case .mute: "status"
+        }
+    }
+
+    /// The request an action makes when it first goes.
+    private func request(for kind: QueuedAction.Kind) -> (String, JSONValue) {
+        let params: JSONValue = switch kind {
+        case .message: .null
+        case .edit(let snapshot, true):
+            ["message_id": snapshot.messageID.json, "room_id": .string(snapshot.roomID), "body": ["text": snapshot.body?["text"] ?? ""]]
+        case .edit(let snapshot, false): .object(saveParams(snapshot, in: snapshot.roomID))
+        case .delete(let snapshot): ["message_id": snapshot.messageID.json, "room_id": .string(snapshot.roomID), "deleted": true]
+        case .reactions(let messageID, _, let emojis): ["message_id": messageID.json, "emojis": .array(emojis.map(JSONValue.string))]
+        case .join(let roomID), .leave(let roomID): ["room_id": .string(roomID)]
+        case .mute(let roomID, let end):
+            .object(["mute": end?.wire(now: environment.now()) ?? .bool(false)].merging(roomID.map { ["room_id": .string($0)] } ?? [:]) { $1 })
+        }
+        return (Self.method(of: kind), params)
+    }
+
+    func mark(_ id: String, _ state: QueuedAction.State) {
+        if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].state = state }
+    }
+
+    func saveOutbox() {
+        outboxFile?.write(outbox)
+    }
+
+    /// A live creation from you that reads as the message in flight (same room, text and reply)
+    /// is its echo, and names its `message_id` before the result does. The frame carries no
+    /// request id (§3.5.3), so this is a reading, not a fact: the result corrects it if it names
+    /// another id, as when another device of yours posts the same words at the same moment.
+    func adoptEcho(_ messages: [MessageSnapshot]) {
+        guard let inFlight, let index = outbox.firstIndex(where: { $0.id == inFlight }), outbox[index].state == .sending,
+              let item = outbox[index].message else { return }
+        let text = Draft(text: item.text, commands: server?.has("command") == true).text
+        for message in messages where message.logID == message.messageID && isYou(message.from.userID)
+            && message.roomID == item.roomID && message.plainText == text && message.replyTo == item.replyTo {
+            outbox[index].state = .sent(message.messageID)
+        }
+    }
+
+    /// Sent messages whose rows handed over to the logged message go once the room leaves the
+    /// screen; the message then shows under its own id.
+    func dropHandoffs(in roomID: String? = nil) {
+        outbox.removeAll { $0.sentID != nil && (roomID == nil || $0.roomID == roomID) }
+    }
+}

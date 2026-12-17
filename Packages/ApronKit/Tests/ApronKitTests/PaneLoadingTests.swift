@@ -149,6 +149,38 @@ final class PaneLoadingTests: XCTestCase {
         XCTAssertNil(shown(loading, at: 20).pill, "offline, the Offline pill says so in place of Reconnecting")
     }
 
+    func testOfflineShowsItsPillAfterTheQuietMomentsAndBackOnlineCountsWhatCameAndWent() {
+        var loading = PaneLoading()
+        loading.update(PaneLoading.Input(signedIn: true), at: t(0))
+        loading.update(PaneLoading.Input(reconnecting: true, away: true, offline: true), at: t(1))
+        XCTAssertFalse(shown(loading, at: 2.499).offline)
+        loading.advance(to: t(2.5))
+        XCTAssertTrue(loading.shown.offline)
+
+        loading.update(PaneLoading.Input(paneCatchingUp: true, signedIn: true, came: 2, queueBusy: true), at: t(10))
+        XCTAssertFalse(loading.shown.offline)
+        XCTAssertNil(loading.shown.backOnline, "not until this room has caught up")
+        loading.update(PaneLoading.Input(signedIn: true, came: 2, sent: 1, queueBusy: true), at: t(11))
+        XCTAssertNil(loading.shown.backOnline, "nor while Checking for new messages lingers")
+        loading.advance(to: t(11.3))
+        XCTAssertEqual(loading.shown.backOnline, "Back online · 2 new messages · 1 sent")
+        loading.update(PaneLoading.Input(signedIn: true, came: 3, sent: 2), at: t(20))
+        XCTAssertEqual(loading.shown.backOnline, "Back online · 2 new messages · 2 sent", "what came is counted once; what went, as it goes")
+        assertNextChange(loading, 23)
+        XCTAssertNil(shown(loading, at: 23).backOnline, "3 s after the outbox is done")
+    }
+
+    func testAWayBackThatShowedNothingSaysNothingComingBack() {
+        var loading = PaneLoading()
+        loading.update(PaneLoading.Input(reconnecting: true, away: true), at: t(0))
+        loading.update(PaneLoading.Input(signedIn: true, came: 1), at: t(5))
+        XCTAssertNil(shown(loading, at: 6).backOnline)
+
+        loading.update(PaneLoading.Input(away: true, problem: true), at: t(10))
+        loading.update(PaneLoading.Input(signedIn: true), at: t(30))
+        XCTAssertEqual(shown(loading, at: 30).backOnline, "Back online", "a problem the pane said is an outage too")
+    }
+
     func testOlderMessagesLoadingShowAtTheTopOnTheSameTiming() {
         var loading = PaneLoading()
         loading.update(PaneLoading.Input(loadingOlder: true), at: t(0))

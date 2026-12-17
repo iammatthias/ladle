@@ -7,11 +7,13 @@ import Foundation
 extension ServerSession {
     /// Whether you may pause or mute here, as apron-web's `canPause` and `canMuteRoom`: capability
     /// `status`, signed in, and not as a guest without a token to sign back in with.
-    public var mayMute: Bool { server?.has("status") == true && status == .signedIn && you != nil && (!isGuest || resumable) }
+    /// Away as an account that signs back in, what you choose shows at once and goes at sign-in.
+    public var mayMute: Bool { offers("status") && acts && you != nil && (!isGuest || resumable || keptSignIn) }
 
     /// Your pause, while it lasts.
     public var pause: MuteEnd? {
-        pausedUntil.flatMap { $0.isActive(at: environment.now()) ? $0 : nil }
+        let end = queuedMute(of: nil) ?? pausedUntil
+        return end.flatMap { $0.isActive(at: environment.now()) ? $0 : nil }
     }
 
     /// "Paused until 14:30", the profile bar's line while paused.
@@ -22,8 +24,9 @@ extension ServerSession {
     /// A room's or thread's mute, while it lasts: its own, else, for a thread, its room's.
     public func mute(of roomID: String) -> RoomMute? {
         let now = environment.now()
-        if let own = roomMutes[roomID], own.isActive(at: now) { return .own(own) }
-        if let parent = store.room(roomID)?.parentRoomID, let end = roomMutes[parent], end.isActive(at: now) { return .withRoom(parent, end) }
+        func end(_ roomID: String) -> MuteEnd? { queuedMute(of: roomID) ?? roomMutes[roomID] }
+        if let own = end(roomID), own.isActive(at: now) { return .own(own) }
+        if let parent = store.room(roomID)?.parentRoomID, let end = end(parent), end.isActive(at: now) { return .withRoom(parent, end) }
         return nil
     }
 
@@ -35,12 +38,20 @@ extension ServerSession {
     /// Asks to pause your notifications on all your devices until `end`, or to resume them with nil.
     /// Throws the server's error, such as a `retry_after`, when nothing changed.
     public func setPause(_ end: MuteEnd?) async throws {
+        guard !queuesNow else {
+            guard offers("status") else { throw Failure.unsupported(capability: "status") }
+            return enqueue(.mute(nil, end))
+        }
         try require("status")
         _ = try await request("status", ["mute": end?.wire(now: environment.now()) ?? .bool(false)])
     }
 
     /// Asks to mute a room or thread and its threads until `end`, or to unmute it with nil.
     public func setMute(_ roomID: String, _ end: MuteEnd?) async throws {
+        guard !queuesNow else {
+            guard offers("status") else { throw Failure.unsupported(capability: "status") }
+            return enqueue(.mute(roomID, end))
+        }
         try require("status")
         _ = try await request("status", ["room_id": .string(roomID), "mute": end?.wire(now: environment.now()) ?? .bool(false)])
     }

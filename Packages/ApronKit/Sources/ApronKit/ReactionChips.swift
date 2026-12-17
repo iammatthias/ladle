@@ -94,7 +94,7 @@ extension ServerSession {
     /// can react (capability `reactions`, signed in, and allowed to write) and the scope covers
     /// them. Empty when there is nothing to show.
     public func reactionChips(on message: MessageSnapshot) -> [ReactionChip] {
-        let made = store.reactions(on: message.messageID) ?? []
+        let made = shownReactions(on: message.messageID) ?? []
         let canReact = status == .signedIn && server?.has("reactions") == true && mayWrite
         let suggestions = canReact ? SuggestedReactions.offered(in: message, to: isYou) : []
         return ReactionChips.chips(made, suggestions: suggestions)

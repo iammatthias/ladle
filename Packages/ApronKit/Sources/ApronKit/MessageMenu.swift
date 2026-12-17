@@ -11,7 +11,8 @@ public struct MenuLink: Hashable, Sendable {
 /// What a message's menu offers, as the session allows it: reactions, Reply, Copy Text, Select
 /// Text, Copy Link, Start Thread, Move To, the body's first three links, and Edit and Delete.
 public struct MessageMenu: Sendable {
-    /// The quick reactions and More Reactions: signed in, on a server with `reactions`.
+    /// The quick reactions and More Reactions: signed in, or away to sign back in (they queue), on
+    /// a server with `reactions`.
     public var reacts: Bool
     /// Reply and the reactions are off, with the reason, for a user who may not write.
     public var mayWrite: Bool
@@ -27,14 +28,15 @@ public struct MessageMenu: Sendable {
     /// Move To's rooms, by id: none unless the user may move the message.
     public var moveDestinations: [String]
     public var links: [MenuLink]
-    /// Edit and Delete: the user's own message, signed in, may write, on a server with `edit`.
+    /// Edit and Delete: the user's own message, signed in or queued while away, may write, on a
+    /// server with `edit`.
     public var editable: Bool
     /// Remove Reply Reference: an editable message that replies, as apron-web offers it.
     public var removesReply: Bool
 
     @MainActor
     public init(_ message: MessageSnapshot, in session: ServerSession) {
-        reacts = session.status == .signedIn && session.server?.has("reactions") == true
+        reacts = session.acts && session.offers("reactions")
         mayWrite = session.mayWrite
         text = message.plainText
         selectableText = message.plainText.isEmpty ? nil : MessageText.plain(message.body)
@@ -43,7 +45,7 @@ public struct MessageMenu: Sendable {
             && session.store.room(message.roomID).map { $0.parentRoomID == nil } ?? false
         moveDestinations = session.mayMove(message) ? session.moveDestinations(for: message) : []
         links = MenuLink.links(in: message.body, from: session.record.url)
-        editable = session.status == .signedIn && session.mayWrite && session.isYou(message.from.userID) && session.server?.has("edit") == true
+        editable = session.acts && session.mayWrite && session.isYou(message.from.userID) && session.offers("edit")
         removesReply = editable && message.replyTo != nil
     }
 }

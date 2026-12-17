@@ -140,8 +140,19 @@ public final class ServerSession {
     /// When the wait before the next reconnect ends, while `status` is `reconnecting`.
     public private(set) var reconnectAt: Date?
     public private(set) var status: Status = .offline {
-        didSet { if status == .signedIn { problemDismissed = false } }
+        didSet {
+            if status == .signedIn { problemDismissed = false }
+            if oldValue == .signedIn, status != .signedIn {
+                let newest = store.roomIDs.flatMap { [store.latestLogID(of: $0), store.messages(in: $0).last?.messageID] }
+                wentAway = (newest.compactMap(\.self).max(), queueSent)
+            }
+        }
     }
+    /// Where the log was, and how many queued actions had gone, when the session last left
+    /// signed in: what Back online counts from.
+    @ObservationIgnored var wentAway: (after: LogID?, sentBefore: Int)?
+    /// Queued actions sent this launch.
+    public internal(set) var queueSent = 0
     /// The connection problem's banner was closed with its ×: it stays away until the connection
     /// is back, and shows again if the problem comes back after (apron-web's corner error).
     public var problemDismissed = false
@@ -334,8 +345,10 @@ public final class ServerSession {
                 mediaSettings: MediaSettings = MediaSettings(), addedRooms: AddedRooms = AddedRooms(),
                 roomArrangement: RoomArrangement = RoomArrangement(), seenReactions: SeenReactions = SeenReactions(), keeping: HistoryKeeping? = nil,
                 proposals: Proposals = Proposals(), linkPreviews: DraftLinkPreviews? = nil, receiptSettings: ReceiptSettings = ReceiptSettings(),
-                environment: Environment = .live) {
+                outboxFile: OutboxFile? = nil, environment: Environment = .live) {
         self.record = record
+        self.outboxFile = outboxFile
+        outbox = outboxFile?.read() ?? []
         self.receiptSettings = receiptSettings
         self.linkPreviews = linkPreviews ?? DraftLinkPreviews(fetch: environment.fetchLinkSite, now: environment.now)
         self.mediaSettings = mediaSettings
@@ -408,6 +421,7 @@ public final class ServerSession {
         heldAccount = nil
         setAccount(nil)
         await stop()
+        outbox = []
         resetChatState()
         if let forget { forgetKept(of: forget) }
         you = nil
@@ -745,6 +759,7 @@ public final class ServerSession {
         }
         roomsListed = true
         await catchUp(on: connection, listed: listed)
+        sendCursorsReadAway()
         Task { await drainOutbox() }
     }
 
@@ -1412,6 +1427,7 @@ public final class ServerSession {
         guard you == nil || (account != nil && you?.userID == account), histories.isEmpty, store == ReplayStore(),
               (account ?? record.account?.userID) == restore.you.userID else { return false }
         you = restore.you
+        keptSignIn = true
         for user in restore.users { users.merge(user) }
         joinedRoomIDs = restore.joined
         kept = restore.kept
@@ -1533,122 +1549,17 @@ public final class ServerSession {
 
     // MARK: Outbox
 
-    /// A message waiting to be sent (UX spec 4.2). It keeps its request `id` across retries and
-    /// reconnects, so a server that deduplicates logs it once (§1.2). Once the server names its
-    /// `message_id` it is `sent`, and stays in the outbox lending its row's identity to the logged
-    /// message until the room leaves the screen (`show`), so the row never remounts.
-    public struct PendingMessage: Identifiable, Hashable, Sendable {
-        public enum State: Hashable, Sendable {
-            case sending
-            /// Not sent, with the reason; it waits for Retry or Delete.
-            case failed(String)
-            /// Logged under this `message_id`: the result named it, or its echo was recognized.
-            case sent(LogID)
-        }
-
-        public let id: String
-        public let roomID: String
-        public let text: String
-        public let replyTo: LogID?
-        public let mentions: [String]
-        /// The `link` embeds built for its links (`DraftLinkPreviews`), sent before the uploads.
-        public var links: [Embed] = []
-        public let attachments: [Attachment]
-        /// Who queued it; it sends only as that user.
-        public internal(set) var userID: String?
-        public let queuedAt: Date
-        public var state: State
-
-        /// The `message_id` the server logged it under, once known.
-        public var sentID: LogID? {
-            if case .sent(let id) = state { return id }
-            return nil
-        }
+    /// What you did that waits for the server, in the order you did it (`ServerSession+Queue`).
+    public internal(set) var outbox: [QueuedAction] = [] {
+        didSet { if outbox != oldValue { saveOutbox() } }
     }
-
-    /// Queued messages in send order, across rooms.
-    public internal(set) var outbox: [PendingMessage] = []
-    private var drainingOutbox = false
-    /// The queued message whose request awaits its result: the one an echo from you can be.
+    @ObservationIgnored var drainingOutbox = false
+    /// The queued action whose request awaits its result: for a message, the one an echo from you can be.
     @ObservationIgnored var inFlight: String?
-
-    /// Queues a message and sends it now if signed in, or on the next sign-in as the same user.
-    /// Commands are not queued: they need a connection (UX spec 4.2).
-    public func post(_ text: String, in roomID: String, replyTo: LogID? = nil, mentions: [String] = [], links: [Embed] = [],
-                     attachments: [Attachment] = []) {
-        outbox.append(PendingMessage(id: "q-" + environment.makeRequestID(), roomID: roomID, text: text, replyTo: replyTo,
-                                     mentions: mentions, links: links, attachments: attachments, userID: you?.userID, queuedAt: environment.now(), state: .sending))
-        Task { await drainOutbox() }
-    }
-
-    public func retry(_ id: String) {
-        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
-        outbox[index].state = .sending
-        Task { await drainOutbox() }
-    }
-
-    public func discard(_ id: String) {
-        outbox.removeAll { $0.id == id }
-    }
-
-    /// Sends queued messages one at a time, in order. A dropped connection or a timeout leaves
-    /// the rest queued for the next sign-in.
-    func drainOutbox() async {
-        guard !drainingOutbox else { return }
-        drainingOutbox = true
-        defer { drainingOutbox = false }
-        while status == .signedIn, let item = outbox.first(where: { $0.state == .sending }) {
-            guard item.userID == nil || item.userID == you?.userID else {
-                mark(item.id, .failed("Queued while signed in as someone else."))
-                continue
-            }
-            do {
-                inFlight = item.id
-                defer { inFlight = nil }
-                let logged = try await send(item.text, in: item.roomID, replyTo: item.replyTo, mentions: item.mentions, links: item.links,
-                                            attachments: item.attachments, id: item.id)
-                // The server logged nothing (§3.5.1): there is no message to hand the row to.
-                if let logged { mark(item.id, .sent(logged)) } else { outbox.removeAll { $0.id == item.id } }
-            } catch let error as RPCError {
-                if error.retryAfter != nil, error.limitCategory == "upload" {
-                    // Only uploads are paused, for as long as a day: the text behind it goes on.
-                    mark(item.id, .failed(error.message.isEmpty ? "This server takes no more uploads for now." : error.message))
-                } else if let wait = error.retryAfter {
-                    try? await environment.sleep(wait)
-                } else if error.code == RPCError.Code.tooLarge {
-                    mark(item.id, .failed(item.attachments.isEmpty ? "Too long for this server." : "Too large for this server."))
-                } else {
-                    mark(item.id, .failed(error.message.isEmpty ? "The server refused it (\(error.code))." : error.message))
-                }
-            } catch {
-                return
-            }
-        }
-    }
-
-    private func mark(_ id: String, _ state: PendingMessage.State) {
-        if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].state = state }
-    }
-
-    /// A live creation from you that reads as the request in flight (same room, text and reply)
-    /// is its echo, and names its `message_id` before the result does. The frame carries no
-    /// request id (§3.5.3), so this is a reading, not a fact: the result corrects it if it names
-    /// another id, as when another device of yours posts the same words at the same moment.
-    private func adoptEcho(_ messages: [MessageSnapshot]) {
-        guard let inFlight, let index = outbox.firstIndex(where: { $0.id == inFlight }), outbox[index].state == .sending else { return }
-        let item = outbox[index]
-        let text = Draft(text: item.text, commands: server?.has("command") == true).text
-        for message in messages where message.logID == message.messageID && isYou(message.from.userID)
-            && message.roomID == item.roomID && message.plainText == text && message.replyTo == item.replyTo {
-            outbox[index].state = .sent(message.messageID)
-        }
-    }
-
-    /// Sent messages whose rows handed over to the logged message go once the room leaves the
-    /// screen; the message then shows under its own id.
-    private func dropHandoffs(in roomID: String? = nil) {
-        outbox.removeAll { $0.sentID != nil && (roomID == nil || $0.roomID == roomID) }
-    }
+    /// Where the outbox is kept, or nil to keep it in memory only.
+    @ObservationIgnored let outboxFile: OutboxFile?
+    /// `you` came from history kept for the saved account, so this launch signs back in as it.
+    @ObservationIgnored var keptSignIn = false
 
     /// An edit shown before the server echoes it: what the save sent, over the stored snapshot it
     /// was made from, until a snapshot past `base` arrives or the request fails.
@@ -1686,6 +1597,12 @@ public final class ServerSession {
     /// taking it back if the server refuses it or the connection drops first. `textOnly` sends
     /// `body.text` alone, an editor's save of someone else's shared text (`ext:editors`).
     func save(_ snapshot: MessageSnapshot, in roomID: String, textOnly: Bool = false) async throws {
+        guard !queuesNow else {
+            guard offers("edit") else { throw Failure.unsupported(capability: "edit") }
+            var saved = snapshot
+            saved.roomID = roomID
+            return enqueue(.edit(saved, textOnly: textOnly))
+        }
         try require("edit")
         let stored = store.message(snapshot.messageID)
         if let stored { pendingEdits[snapshot.messageID] = PendingEdit(base: stored.logID, shown: snapshot) }
@@ -1719,7 +1636,7 @@ public final class ServerSession {
 
     /// A save of `message` in `roomID` (§4.4 replaces the client fields): its `body`, `reply_to`
     /// and `ext` as stored.
-    private func saveParams(_ message: MessageSnapshot, in roomID: String) -> [String: JSONValue] {
+    func saveParams(_ message: MessageSnapshot, in roomID: String) -> [String: JSONValue] {
         var params: [String: JSONValue] = ["message_id": message.messageID.json, "room_id": .string(roomID)]
         params["body"] = message.body
         params["reply_to"] = message.replyTo.map { ["message_id": $0.json] }
@@ -1761,6 +1678,10 @@ public final class ServerSession {
     }
 
     public func delete(_ message: MessageSnapshot) async throws {
+        guard !queuesNow else {
+            guard offers("edit") else { throw Failure.unsupported(capability: "edit") }
+            return enqueue(.delete(message))
+        }
         try require("edit")
         _ = try await request("message", ["message_id": message.messageID.json, "room_id": .string(message.roomID), "deleted": true])
     }
@@ -1768,12 +1689,15 @@ public final class ServerSession {
     /// Adds the entry to this user's set on the message, or removes it when present, comparing
     /// entries without U+FE0F (§4.7). In a room this user only reads, joins it first: the server
     /// keeps the reaction either way but sends it back only to members (apron-web #378).
+    /// Away, or behind what waits, the new set joins the outbox, built on the one waiting.
     public func toggleReaction(_ emoji: String, on messageID: LogID) async throws {
-        try require("reactions")
+        let queues = queuesNow
+        guard queues ? offers("reactions") : server?.has("reactions") == true else { throw Failure.unsupported(capability: "reactions") }
         guard let you else { throw Failure.notSignedIn }
-        var mine = (store.reactions(on: messageID) ?? []).filter { $0.userIDs.contains(you.userID) }.map(\.emoji)
+        var mine = (shownReactions(on: messageID) ?? []).filter { $0.userIDs.contains(you.userID) }.map(\.emoji)
         let key = ReactionEntry.key(emoji)
         if let index = mine.firstIndex(where: { ReactionEntry.key($0) == key }) { mine.remove(at: index) } else { mine.append(emoji) }
+        if queues, let roomID = store.message(messageID)?.roomID { return enqueue(.reactions(on: messageID, in: roomID, emojis: mine)) }
         if let roomID = store.message(messageID)?.roomID { try await joinFirst(roomID) }
         _ = try await request("reactions", ["message_id": messageID.json, "emojis": .array(mine.map(JSONValue.string))])
     }
@@ -1782,16 +1706,28 @@ public final class ServerSession {
     /// (§4.2.2), but only members get the broadcast back.
     private func joinFirst(_ roomID: String) async throws {
         guard !joinedRoomIDs.contains(roomID), server?.has("rooms") == true, connection != nil, status == .signedIn else { return }
-        try await join(roomID)
+        try await joinNow(roomID)
     }
 
     public func join(_ roomID: String) async throws {
+        guard !queuesNow else {
+            guard offers("rooms") else { throw Failure.unsupported(capability: "rooms") }
+            return enqueue(.join(roomID))
+        }
+        try await joinNow(roomID)
+    }
+
+    private func joinNow(_ roomID: String) async throws {
         try require("rooms")
         arrivals.mine(roomID)
         _ = try await request("room_join", ["room_id": .string(roomID)])
     }
 
     public func leave(_ roomID: String) async throws {
+        guard !queuesNow else {
+            guard offers("rooms") else { throw Failure.unsupported(capability: "rooms") }
+            return enqueue(.leave(roomID))
+        }
         try require("rooms")
         _ = try await request("room_leave", ["room_id": .string(roomID)])
     }
@@ -1849,12 +1785,13 @@ public final class ServerSession {
     // MARK: Reading
 
     /// The room's messages as the timeline shows them: deleted ones are left out, and an edit
-    /// sent and not yet echoed shows as sent (`pendingEdits`). The store keeps the tombstones and
+    /// sent and not yet echoed, or waiting in the outbox, shows as it will read (`pendingEdits`). The store keeps the tombstones and
     /// the stored snapshots for the replay rule and the projection.
     public func timeline(_ roomID: String) -> [MessageSnapshot] {
         let shown = store.messages(in: roomID).filter { !$0.isTombstone }
-        guard !pendingEdits.isEmpty else { return shown }
-        return shown.map { pendingEdits[$0.messageID]?.shown ?? $0 }
+        let edits = outbox.contains { $0.target != nil }
+        guard !pendingEdits.isEmpty || edits else { return shown }
+        return shown.map { pendingEdits[$0.messageID]?.shown ?? (edits ? queuedEdit(of: $0.messageID) : nil) ?? $0 }
     }
 
     public func displayName(for user: UserObject) -> String { users.displayName(for: user) }
@@ -1871,7 +1808,9 @@ public final class ServerSession {
     /// that moves sooner goes when the interval is up, as the newest then. Only an account's goes,
     /// as apron-web's since #187 (a guest's is dropped by the server), and none in a private room
     /// where Read Receipts are off and the server would show it (`withholdsRead`).
+    /// Away, the position moves here and the cursor goes at the next sign-in (`sendCursorsReadAway`).
     public func markRead(_ roomID: String, through messageID: LogID) async {
+        if isAway { advancePosition(roomID, to: messageID) }
         guard status == .signedIn, let server, connection != nil, you != nil else { return }
         advancePosition(roomID, to: messageID)
         guard server.has("activity"), readCursors[roomID].map({ $0 < messageID }) ?? true else { return }
@@ -1887,6 +1826,14 @@ public final class ServerSession {
         }
         guard status == .signedIn, let connection, let cursor = readCursors[roomID], readSent[roomID] != cursor else { return }
         await sendCursor(cursor, in: roomID, on: connection)
+    }
+
+    /// Rooms read further here than the server's cursor says, as while away, send their cursor
+    /// once signed in: the server's cursors have come with the sign-in by now (§3.2.2).
+    private func sendCursorsReadAway() {
+        for (roomID, position) in readPositions where readCursors[roomID].map({ $0 < position }) ?? true {
+            Task { await markRead(roomID, through: position) }
+        }
     }
 
     /// Sends each cursor still waiting for its interval, as the app goes to the background.

@@ -6,10 +6,10 @@ import Foundation
 public enum TimelineItem: Identifiable, Sendable {
     /// `continues` is true when the previous row is the same author within five minutes.
     /// `pending` is the outbox item behind the row: a message still sending or not sent, whose
-    /// snapshot is then the device's own reading of it (`PendingMessage.snapshot`), or a sent one
+    /// snapshot is then the device's own reading of it (`QueuedAction.snapshot`), or a sent one
     /// whose row the logged message took over. Either way the row's id is the outbox item's, so
     /// the row stays one view from Send until the room leaves the screen.
-    case message(MessageSnapshot, continues: Bool, pending: ServerSession.PendingMessage?)
+    case message(MessageSnapshot, continues: Bool, pending: QueuedAction?)
     case day(Date)
     case unreadLine
     case thread(roomID: String)
@@ -45,7 +45,7 @@ public enum TimelineItem: Identifiable, Sendable {
     }
 }
 
-extension ServerSession.PendingMessage {
+extension QueuedAction {
     /// Stands in for the `message_id` while the row is this device's own reading of the message:
     /// the time it was queued, in milliseconds, as a `message_id` would be (§2.2).
     var localID: LogID { LogID(String(Int(queuedAt.timeIntervalSince1970 * 1000))) ?? LogID("0")! }
@@ -55,7 +55,10 @@ extension ServerSession.PendingMessage {
     /// commands), each upload an `upload` embed without a `url` (pending), which is how the
     /// server's snapshot shows it until the write lands.
     @MainActor
-    func snapshot(from: UserObject, commands: Bool) -> MessageSnapshot {
+    func snapshot(from: UserObject, commands: Bool) -> MessageSnapshot? {
+        guard let message else { return nil }
+        let (text, mentions, links, attachments, roomID, replyTo) =
+            (message.text, message.mentions, message.links, message.attachments, message.roomID, message.replyTo)
         var body: [String: JSONValue] = ["text": .string(ServerSession.Draft(text: text, commands: commands).text), "format": "markdown"]
         if !mentions.isEmpty { body["mentions"] = .array(mentions.map(JSONValue.string)) }
         let embeds = links.map(\.json) + attachments.map { ServerSession.uploadEmbed($0) }
@@ -164,7 +167,7 @@ extension ServerSession {
                 }
             }
         }
-        let queued = outbox.filter { $0.roomID == roomID }
+        let queued = outbox.filter { $0.message?.roomID == roomID }
         // A sent message's row is the outbox item's, keyed by its `message_id`, until the room leaves the screen.
         let handoffs = Dictionary(queued.compactMap { item in item.sentID.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
         func continues(_ message: MessageSnapshot) -> Bool {
@@ -187,8 +190,7 @@ extension ServerSession {
         let sender = you ?? UserObject(["user_id": .string(queued.first?.userID ?? "you")])
         let commands = server?.has("command") == true
         for item in queued where item.sentID.map({ store.message($0) == nil }) ?? true {
-            guard let sender else { continue }
-            let message = item.snapshot(from: sender, commands: commands)
+            guard let sender, let message = item.snapshot(from: sender, commands: commands) else { continue }
             push(day: startOfDay(message.date))
             items.append(.message(message, continues: continues(message), pending: item))
             previous = message

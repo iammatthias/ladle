@@ -46,6 +46,7 @@ enum Screen: String, CaseIterable {
     case reconnectPill = "reconnect-pill", checkingPill = "checking-pill", catchingUpLine = "catching-up-line", olderPill = "older-pill"
     case roomsReconnecting = "rooms-reconnecting", ipadCatchingUp = "ipad-catching-up"
     case commandFailed = "command-failed"
+    case offline, offlineRooms = "offline-rooms", offlineUnavailable = "offline-unavailable", backOnline = "back-online"
     case emojiStandard = "emoji-standard"
     case floatingDay = "floating-day", mentionPulse = "mention-pulse", mentionRun = "mention-run", welcome
     case connectPasskey = "connect-passkey", connectPasskeyCreate = "connect-passkey-create", connectPasskeyUnavailable = "connect-passkey-unavailable"
@@ -85,6 +86,9 @@ enum Screen: String, CaseIterable {
         case .checkingPill: PaneLoading.Shown(pill: "Checking for new messages…")
         case .catchingUpLine, .ipadCatchingUp: PaneLoading.Shown(catchingUpLine: true)
         case .olderPill: PaneLoading.Shown(older: "Loading earlier messages…")
+        case .offline: PaneLoading.Shown(readingLocally: true, offline: true)
+        case .offlineUnavailable: PaneLoading.Shown(readingLocally: true)
+        case .backOnline: PaneLoading.Shown(backOnline: "Back online · 2 new messages · 4 sent")
         default: nil
         }
     }
@@ -122,6 +126,7 @@ enum Renderer {
         starting = PreviewFixtures.makeStartingStore()
         reactionNews = await PreviewFixtures.makeStore(reactionNews: true)
         twoAccounts = await PreviewFixtures.makeTwoAccountsStore()
+        offline = await PreviewFixtures.makeOfflineStore()
         let firstListed = home.roomTree.map(\.roomID)
 
         var shots: [(screen: Screen, style: UIUserInterfaceStyle, large: Bool, look: Look?)] = []
@@ -230,6 +235,8 @@ enum Renderer {
     static var reactionNews = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
     /// Home as Sam and as the Sous Chef bot (`PreviewFixtures.makeTwoAccountsStore`).
     static var twoAccounts = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
+    /// Home with no network and what you did since waiting (`makeOfflineStore`).
+    static var offline = SessionStore(serverStore: nil, tokens: InMemoryTokenStore())
 
     static func view(_ screen: Screen, store: SessionStore, home: ServerSession, staged: [StagedFile]) -> AnyView {
         let owner = signIn.session(for: PreviewFixtures.ownerID)
@@ -764,6 +771,25 @@ enum Renderer {
         case .threadsSheetReading:
             // The garden header's Threads: all four, with no Other Threads heading and no New Thread.
             AnyView(ThreadsSheet(session: home, roomID: PreviewFixtures.gardenRoomID, open: { _ in }, newThread: {}))
+        case .offline, .offlineUnavailable:
+            // With no network: the busy room as kept, with the Offline pill and what waits to send in
+            // place; a room never loaded says when it will.
+            AnyView(offline.session(for: PreviewFixtures.homeID).map { session in
+                NavigationStack {
+                    TimelineView(session: session, roomID: screen == .offline ? PreviewFixtures.busyRoomID : PreviewFixtures.gardenRoomID,
+                                 reminders: offline.reminders, hidden: offline.hiddenDescriptions, drafts: Drafts())
+                }
+                .environment(\.shotPins, ShotPins(scrollTo: "bottom"))
+                .environment(\.heldPaneLoading, screen.heldLoading)
+            })
+        case .offlineRooms:
+            // The rooms list with no network: Offline under your name, and a mark on rooms with something waiting.
+            AnyView(offline.session(for: PreviewFixtures.homeID).map { session in
+                NavigationStack { RoomListView(session: session, selected: nil, open: { _ in }) }
+            })
+        case .backOnline:
+            AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.busyRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) }
+                .environment(\.heldPaneLoading, screen.heldLoading))
         case .roomsReconnecting:
             // Your own dot as the dashed ring while the connection comes back.
             AnyView(PhoneShot(store: store, server: home.record.id, returningFrom: PreviewFixtures.busyRoomID)

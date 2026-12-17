@@ -2386,7 +2386,7 @@ final class ServerSessionTests: XCTestCase {
         await first.dropFromServer()
         await eventually("reconnecting") { if case .reconnecting = session.status { true } else { false } }
         session.post("queued", in: "general")
-        XCTAssertEqual(session.outbox.map(\.text), ["queued"])
+        XCTAssertEqual(session.outbox.map(\.message?.text), ["queued"])
         XCTAssertEqual(session.outbox.first?.state, .sending)
 
         let resent = #"{"id":"q-c3","method":"message","params":{"body":{"format":"markdown","text":"queued"},"room_id":"general"}}"#

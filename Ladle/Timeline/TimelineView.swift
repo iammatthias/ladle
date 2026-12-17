@@ -69,6 +69,8 @@ struct TimelineView: View {
     @State private var reminding: MessageReminders
     /// The pill, the catching-up line and the older pill, on the session's clock.
     @State private var loadingWatch: PaneLoadingWatch?
+    /// The Offline pill was put away with its ×: until the network goes again.
+    @State private var offlineDismissed = false
     @Environment(\.heldPaneLoading) private var heldLoading
     /// The day of the messages at the top, which floats there while scrolling and
     /// `FloatingDay.shownFor` after.
@@ -146,6 +148,7 @@ struct TimelineView: View {
                     if let intro = session.privateIntro(roomID) { PrivateIntroCard(session: session, intro: intro) }
                     if case .unavailable(let title, let detail) = standIn {
                         EmptyState(title: title, detail: detail) { EmptyView() }
+                            .containerRelativeFrame(.vertical)
                     } else if held {
                         let thread = session.store.room(roomID)?.parentRoomID != nil
                         VStack(spacing: Tokens.Space.s3) {
@@ -260,6 +263,8 @@ struct TimelineView: View {
                 VStack(spacing: Tokens.Space.s2) {
                     if let pill = loading.pill, !session.timeline(roomID).isEmpty {
                         LoadingPill(label: pill, rising: true)
+                    } else if let backOnline = loading.backOnline {
+                        LoadingPill(label: backOnline, rising: true, done: true)
                     } else if let toast = feedback.current, toast.kind == .pending {
                         LoadingPill(label: toast.text, rising: true)
                     }
@@ -310,6 +315,7 @@ struct TimelineView: View {
                         ReadOnlyPrompt(session: session) { requestSignIn(session.record) }
                     } else {
                         waits
+                        QueuedRoomActions(session: session, roomID: roomID)
                         ComposerView(session: session, roomID: roomID, draft: draft, staging: drafts.staging, onSend: send,
                                      onHeld: { dismissedWaits = [] }, onProblem: { problem = $0 },
                                      live: composingLive, onStopLive: session.server?.has("edit") == true ? { session.stopLiveTyping() } : nil,
@@ -480,6 +486,9 @@ struct TimelineView: View {
                 }
             }
         }
+        .onChange(of: loading.offline) { _, offline in
+            if !offline { offlineDismissed = false }
+        }
         .onChange(of: ReadMark(reading: isReading, through: session.timeline(roomID).last?.messageID), initial: true) { _, mark in
             guard mark.reading, let through = mark.through else { return }
             Task { await session.markRead(roomID, through: through) }
@@ -599,7 +608,7 @@ struct TimelineView: View {
     }
 
     private var isReading: Bool {
-        visible && scenePhase == .active && atBottom && visit.isLanded && session.status == .signedIn
+        visible && scenePhase == .active && atBottom && visit.isLanded && (session.status == .signedIn || session.isAway)
     }
 
     /// Waits the server asked for on sending and on uploads, above the composer they hold back.
@@ -619,7 +628,8 @@ struct TimelineView: View {
     }
 
     private var mayJoin: Bool {
-        session.status == .signedIn && session.server?.has("rooms") == true && session.mayWrite && !session.joinedRoomIDs.contains(roomID)
+        session.acts && session.offers("rooms") && session.mayWrite && !session.joinedRoomIDs.contains(roomID)
+            && !session.queuedRoomActions(roomID).contains { if case .join = $0.kind { true } else { false } }
     }
 
     @ToolbarContentBuilder
@@ -684,7 +694,7 @@ struct TimelineView: View {
                 .shortcut(.searchHistory)
             Button("Members", systemImage: "person.2") { showingMembers.toggle() }
                 .shortcut(.members)
-            if session.status == .signedIn, session.server?.has("rooms") == true || session.mayMute {
+            if session.acts, session.offers("rooms") || session.mayMute {
                 Menu("Room", systemImage: "ellipsis") {
                     let noun = session.store.room(roomID)?.parentRoomID == nil ? "Room" : "Thread"
                     // On iPhone the rooms list, and the threads under the room, are out of sight in a room.
@@ -705,7 +715,7 @@ struct TimelineView: View {
                     if sizeClass != .compact {
                         Button("Keyboard Shortcuts", systemImage: "keyboard") { showingShortcuts = true }
                     }
-                    if session.server?.has("rooms") == true, session.joinedRoomIDs.contains(roomID) {
+                    if session.offers("rooms"), session.joinedRoomIDs.contains(roomID) {
                         Button("Leave Room", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { leaving = true }
                     }
                 }
@@ -719,7 +729,7 @@ struct TimelineView: View {
     /// drop's way back shows as the floating pill instead (`PaneLoading`).
     @ViewBuilder
     private var banner: some View {
-        let state = session.reconnectingQuietly ? nil : ConnectionState(session.status, until: session.reconnectAt)
+        let state = session.reconnectingQuietly || (session.isAway && session.isOffline) ? nil : ConnectionState(session.status, until: session.reconnectAt)
         VStack(spacing: Tokens.Space.s2) {
             // The header's subtitle, as the web's RoomHeader, as a line under the bar so the centered
             // title never moves: on a phone who is typing, in denim; a thread's replies; or a room's
@@ -754,6 +764,9 @@ struct TimelineView: View {
             }
             if let message = session.unavailableMessage {
                 Callout(title: session.serverName) { Text(message) }
+            }
+            if loading.offline, !offlineDismissed {
+                OfflinePill { offlineDismissed = true }
             }
             if let state, state.isProblem {
                 if !session.problemDismissed {
@@ -918,13 +931,14 @@ struct TimelineView: View {
 
     /// A queued message's menu (UX spec 3.8): Cancel Sending, or Retry and Delete once it failed.
     @ViewBuilder
-    private func actions(for pending: ServerSession.PendingMessage) -> some View {
+    private func actions(for pending: QueuedAction) -> some View {
         switch pending.state {
         case .sending:
             Button("Cancel Sending", systemImage: "xmark.circle", role: .destructive) { session.discard(pending.id) }
+                .disabled(pending.id == session.inFlightAction)
         case .failed:
             Button("Retry", systemImage: "arrow.clockwise") { session.retry(pending.id) }
-            Button("Delete", systemImage: "trash", role: .destructive) { session.discard(pending.id) }
+            Button("Discard", systemImage: "trash", role: .destructive) { session.discard(pending.id) }
         case .sent:
             EmptyView()
         }

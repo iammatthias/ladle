@@ -136,7 +136,7 @@ final class UploadIntegrationTests: XCTestCase {
         let item = try XCTUnwrap(session.outbox.last)
         XCTAssertTrue([.failed("The file is larger than this server accepts."), .failed("The upload didn't reach the server.")].contains(item.state),
                       "413, or the server closed before reading the body: \(item.state)")
-        XCTAssertEqual(item.attachments.map(\.title), ["big.bin"])
+        XCTAssertEqual(item.message?.attachments.map(\.title), ["big.bin"])
         print("over the limit: \(item.state)")
         let message = try XCTUnwrap(session.timeline("general").last { $0.body?["text"] == "too big" })
         try await waitFor("the embed dropped", timeout: .seconds(10)) { session.store.message(message.messageID)?.embedList.isEmpty == true }

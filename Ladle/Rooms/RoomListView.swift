@@ -417,12 +417,12 @@ struct RoomListView: View {
             if session.unreadCount(in: roomID) > 0, session.status == .signedIn {
                 Button("Mark as Read", systemImage: "checkmark.message") { Task { await session.markAllRead(roomID) } }.tint(Palette.denim)
             }
-            if !session.joinedRoomIDs.contains(roomID), session.server?.has("rooms") == true, session.mayWrite {
+            if !session.joinedRoomIDs.contains(roomID), session.offers("rooms"), session.acts, session.mayWrite {
                 Button("Join", systemImage: "plus.circle") { perform("Joining…") { try await session.join(roomID) } }.tint(Palette.denim)
             }
         }
         .swipeActions {
-            if session.joinedRoomIDs.contains(roomID), session.server?.has("rooms") == true {
+            if session.joinedRoomIDs.contains(roomID), session.offers("rooms"), session.acts {
                 Button("Leave", systemImage: "rectangle.portrait.and.arrow.right") { leave(roomID, isThread: isThread) }.tint(Palette.danger)
             }
             if session.mayMute {
@@ -464,9 +464,9 @@ struct RoomListView: View {
             Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = link }
         }
         MuteActions(session: session, roomID: roomID, perform: perform)
-        if session.server?.has("rooms") == true, session.status == .signedIn {
+        if session.offers("rooms"), session.acts {
             if session.joinedRoomIDs.contains(roomID) {
-                if !isThread {
+                if !isThread, session.status == .signedIn {
                     Section {
                         Button("New Thread", systemImage: "bubble.left.and.text.bubble.right") { naming = NewRoom(parent: roomID) }
                             .disabled(!session.mayWrite)
@@ -522,7 +522,9 @@ struct RoomListView: View {
             })
         default:
             // A short drop's way back says so only in your own dot, as on the web.
-            guard !session.reconnectingQuietly, let state = ConnectionState(session.status, until: session.reconnectAt) else { return nil }
+            // Offline, the profile bar says so, and the open pane's Offline pill (apron-web #338).
+            guard !session.reconnectingQuietly, !(session.isAway && session.isOffline),
+                  let state = ConnectionState(session.status, until: session.reconnectAt) else { return nil }
             if state.isProblem {
                 guard !session.problemDismissed else { return nil }
                 // A second at a time, as the wait before reconnecting counts down (apron-web #223).
@@ -670,6 +672,11 @@ struct RoomRow: View {
                 }
             }
             Spacer(minLength: Tokens.Space.s2)
+            if let mark = session.queueMark(in: roomID) {
+                Image(systemName: mark == .refused ? "exclamationmark.circle" : "clock")
+                    .imageScale(.small)
+                    .foregroundStyle(mark == .refused ? Palette.danger : Palette.inkMuted)
+            }
             if muted { MutedBell() }
             if reactions > 0 { ReactionNewsBadge(count: reactions, quiet: muted) }
             if mentions > 0 {
@@ -721,6 +728,7 @@ struct RoomRow: View {
         }
         if session.isPrivate(roomID) { parts.append("private") }
         if muted { parts.append("muted") }
+        if let mark = session.queueMark(in: roomID) { parts.append(mark.words.lowercased()) }
         if mentions > 0 { parts.append("\(mentions) \(mentions == 1 ? "mention" : "mentions") of you") }
         if unread > 0 { parts.append("\(unread) new") }
         if reactions > 0 { parts.append(UnseenReactions.spoken(reactions)) }

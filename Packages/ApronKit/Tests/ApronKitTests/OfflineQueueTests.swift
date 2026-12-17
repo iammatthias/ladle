@@ -1,0 +1,231 @@
+@testable import ApronKit
+import Foundation
+import XCTest
+
+/// What you do while away waits in the outbox, shows at once, and goes in order at the next
+/// sign-in as the requests it was queued as (apron-web #338, #350).
+@MainActor
+final class OfflineQueueTests: ScriptedSessionCase {
+    private var socket: FakeTransport!
+    private var directory: URL!
+    private let capabilities = ["history", "edit", "rooms", "reactions", "status", "activity"]
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appending(path: "outbox-\(UUID().uuidString)")
+        makeQueueSession()
+        socket = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signIn(socket)
+        await socket.deliver(message("200", from: "bo", "hello"))
+        await socket.deliver(message("201", from: "ada", "mine"))
+        await socket.deliver(["method": "reactions", "params": ["message_id": "200", "log_id": "202", "room_id": "general",
+                                                                "reactions": [["from": ["user_id": "ada"], "emojis": ["👍"]]]]])
+        await eventually("messages") { session.store.reactions(on: LogID("200")!) != nil && session.store.message(LogID("201")!) != nil }
+    }
+
+    override func tearDown() async throws {
+        await session.stop()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeQueueSession() {
+        let file = OutboxFile(directory: directory, id: UUID(uuidString: "00000000-0000-0000-0000-000000000009")!)
+        makeSession()
+        session = ServerSession(record: session.record, tokens: InMemoryTokenStore(), outboxFile: file, environment: session.environment)
+    }
+
+    private func message(_ id: String, from userID: String, _ text: String, deleted: Bool = false) -> JSONValue {
+        var params: [String: JSONValue] = ["message_id": .string(id), "log_id": .string(id), "room_id": "general",
+                                           "from": ["user_id": .string(userID), "name": .string(userID)], "body": ["text": .string(text)]]
+        if deleted { params["deleted"] = true }
+        return ["method": "message", "params": .object(params)]
+    }
+
+    private func goAway() async {
+        await socket.dropFromServer()
+        await eventually("away") { session.queuesWhileAway }
+    }
+
+    /// Reconnects on a new socket, signs back in, and returns it with the frames sent after the
+    /// sign-in's own two.
+    private func comeBack(joined: JSONValue = [["room_id": "general", "log_id": "100", "title": "General"]]) async throws -> FakeTransport {
+        let next = queueTransport(capabilities: capabilities)
+        clock.release()
+        let opening = await sent(next, count: 2)
+        let auth = try JSONValue(parsing: opening[0])["id"]!.stringValue!
+        let list = try JSONValue(parsing: opening[1])["id"]!.stringValue!
+        await next.deliver(["id": .string(auth), "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await next.deliver(["id": .string(list), "result": ["joined": joined]])
+        await eventually("signed in again") { session.status == .signedIn }
+        return next
+    }
+
+    private func frames(after count: Int, on transport: FakeTransport, expecting more: Int) async -> [JSONValue] {
+        await sent(transport, count: count + more).dropFirst(count).map { try! JSONValue(parsing: $0) }
+    }
+
+    private func answer(_ frame: JSONValue, on transport: FakeTransport, _ result: JSONValue = [:]) async {
+        await transport.deliver(["id": frame["id"]!, "result": result])
+    }
+
+    private func requests(_ frames: [JSONValue]) -> [String] {
+        frames.map { frame in
+            let method = frame["method"]?.stringValue ?? "?"
+            var params = frame["params"]?.objectValue ?? [:]
+            params.removeValue(forKey: "body")
+            let keys = params.keys.sorted().map { "\($0)=\(params[$0]!.serialized())" }
+            return ([method] + keys).joined(separator: " ")
+        }
+    }
+
+    func testWhatYouDoAwayShowsAtOnceAndGoesInOrderAtTheNextSignIn() async throws {
+        let mine = try XCTUnwrap(session.store.message(LogID("201")!))
+        let sentBefore = await socket.sentLog.count
+        await goAway()
+        XCTAssertEqual(MessageMenu(mine, in: session).editable, true, "Edit and Delete are offered while away")
+
+        session.post("later", in: "general")
+        try await session.toggleReaction("🎉", on: LogID("200")!)
+        try await session.edit(MessageEdit(mine), text: "mine, edited", mentions: [])
+        try await session.setMute("random", .untilChanged)
+        try await session.join("lobby")
+        await session.markRead("general", through: LogID("201")!)
+
+        XCTAssertEqual(session.shownReactions(on: LogID("200")!)?.map(\.emoji), ["🎉", "👍"], "your set as it will be")
+        XCTAssertEqual(session.timeline("general").map(\.plainText), ["hello", "mine, edited"], "the edit in place")
+        XCTAssertEqual(session.mute(of: "random"), .own(.untilChanged), "the mute shows at once")
+        XCTAssertEqual(session.outbox.map { session.words(for: $0) },
+                       ["Sends once reconnected", "Reacts once reconnected", "Saves once reconnected", "Mutes once reconnected", "Joins once reconnected"])
+        XCTAssertTrue(session.hasQueued(in: "general"))
+        XCTAssertEqual(session.readPositions["general"], LogID("201"), "read while away moves the position here")
+        let sentAway = await socket.sentLog.count
+        XCTAssertEqual(sentAway, sentBefore, "nothing went while away")
+
+        let next = try await comeBack()
+        var frames: [JSONValue] = []
+        // One action at a time, each answered before the next goes.
+        for _ in 0..<5 {
+            let frame = await self.frames(after: 2 + frames.count, on: next, expecting: 1)[0]
+            frames.append(frame)
+            if frame["method"] == "message", frame["params"]?["message_id"] == nil {
+                await answer(frame, on: next, ["message_id": "300"])
+            } else if frame["method"] != "activity" {
+                await answer(frame, on: next)
+            }
+        }
+        XCTAssertEqual(requests(frames).sorted { $0.hasPrefix("activity") && !$1.hasPrefix("activity") }, [
+            #"activity read_message_id="201" room_id="general""#,
+            #"message room_id="general""#,
+            #"reactions emojis=["👍","🎉"] message_id="200""#,
+            #"message message_id="201" room_id="general""#,
+            #"status mute=true room_id="random""#,
+        ], "the cursor read away goes at sign-in, then the queue in order")
+        let joinFrame = await self.frames(after: 7, on: next, expecting: 1)[0]
+        XCTAssertEqual(requests([joinFrame]), [#"room_join room_id="lobby""#])
+        await answer(joinFrame, on: next)
+        await eventually("drained") { session.outbox.allSatisfy { $0.sentID != nil } }
+        await next.deliver(message("302", from: "bo", "welcome back"))
+        await eventually("bo's message") { session.store.message(LogID("302")!) != nil }
+        let input = session.paneLoadingInput("general")
+        XCTAssertEqual([input.came, input.sent], [1, 5], "Back online counts what came from others and what went")
+        XCTAssertFalse(input.queueBusy)
+        XCTAssertEqual(frames[1...].compactMap { $0["id"]?.stringValue }.allSatisfy { $0.hasPrefix("q-") }, true, "each under its queued id")
+    }
+
+    func testChangesToTheSameThingMergeWhileTheyWait() async throws {
+        let mine = try XCTUnwrap(session.store.message(LogID("201")!))
+        await goAway()
+        try await session.toggleReaction("🎉", on: LogID("200")!)
+        try await session.toggleReaction("🎉", on: LogID("200")!)
+        XCTAssertTrue(session.outbox.isEmpty, "back to the server's set, nothing waits")
+
+        try await session.toggleReaction("👍", on: LogID("200")!)
+        try await session.toggleReaction("🎉", on: LogID("200")!)
+        XCTAssertEqual(session.outbox.map(\.kind), [.reactions(on: LogID("200")!, in: "general", emojis: ["🎉"])], "one set per message")
+
+        try await session.edit(MessageEdit(mine), text: "first", mentions: [])
+        try await session.edit(MessageEdit(mine), text: "second", mentions: [])
+        XCTAssertEqual(session.queued(on: LogID("201")!).count, 1, "a second edit replaces the first")
+        XCTAssertEqual(session.timeline("general").last?.plainText, "second")
+
+        try await session.delete(mine)
+        XCTAssertEqual(session.queued(on: LogID("201")!).map(\.kind), [.delete(mine)], "a delete drops the edits waiting for its message")
+
+        try await session.join("lobby")
+        try await session.leave("lobby")
+        XCTAssertFalse(session.outbox.contains { $0.roomID == "lobby" }, "a join and a leave cancel out")
+    }
+
+    func testTheQueueSurvivesARelaunchAndGoesAsTheSameRequests() async throws {
+        await goAway()
+        session.post("kept", in: "general", replyTo: LogID("200"), mentions: ["bo"])
+        try await session.toggleReaction("🎉", on: LogID("200")!)
+        try await session.setPause(.untilChanged)
+        let queued = session.outbox
+        await session.stop()
+
+        makeQueueSession()
+        XCTAssertEqual(session.outbox, queued, "read back from the file as it was")
+        let json = try JSONValue(parsing: Data(contentsOf: directory.appending(path: "Outbox/00000000-0000-0000-0000-000000000009.json")))
+        XCTAssertEqual(json["actions"]?.arrayValue?.compactMap { $0["kind"]?.stringValue }, ["message", "reactions", "mute"])
+        XCTAssertNil(json["actions"]?.arrayValue?.first?["token"], "no secret in it")
+
+        let next = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signIn(next)
+        let frame = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(frame["id"]?.stringValue, queued[0].id)
+        XCTAssertEqual(frame["params"]?["reply_to"], ["message_id": "200"])
+        XCTAssertEqual(frame["params"]?["body"]?["text"], "kept")
+    }
+
+    func testAnActionThatWentOnceGoesAgainUnchangedAfterADrop() async throws {
+        await goAway()
+        try await session.setPause(.at(now.addingTimeInterval(3600)))
+        let next = try await comeBack()
+        let first = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(first["params"]?["mute"], .number("3600"))
+        await next.dropFromServer()
+        await eventually("away again") { session.status != .signedIn }
+        advance(60)
+
+        socket = next
+        let third = try await comeBack()
+        let again = await frames(after: 2, on: third, expecting: 1)[0]
+        XCTAssertEqual(again, first, "the same id with the same params, which the server does once (§1.2)")
+    }
+
+    func testAnEditOfAMessageDeletedMeanwhileAndARefusedJoinStayFailedAndTheRestGoesOn() async throws {
+        let mine = try XCTUnwrap(session.store.message(LogID("201")!))
+        await goAway()
+        try await session.edit(MessageEdit(mine), text: "too late", mentions: [])
+        try await session.join("closed")
+        try await session.toggleReaction("🎉", on: LogID("200")!)
+
+        let next = try await comeBack()
+        await next.deliver(message("201", from: "ada", "", deleted: true).merging(logID: "203"))
+        await eventually("deleted") { session.store.message(LogID("201")!)?.isTombstone == true }
+        let join = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertEqual(join["method"], "room_join", "the edit of a deleted message never goes")
+        await next.deliver(["id": join["id"]!, "error": ["code": -32001, "message": "That room is invite only"]])
+        let react = await frames(after: 3, on: next, expecting: 1)[0]
+        XCTAssertEqual(react["method"], "reactions", "the rest goes on")
+        await answer(react, on: next)
+        await eventually("drained") { !session.outbox.contains { $0.state == .sending } }
+
+        XCTAssertEqual(session.outbox.map { session.words(for: $0) },
+                       ["Not saved. That message was deleted.", "Not joined. That room is invite only"])
+        XCTAssertEqual(session.queuedRoomActions("closed").count, 1, "the failure shows where it happened")
+        session.discard(session.outbox[0].id)
+        XCTAssertEqual(session.outbox.count, 1)
+    }
+}
+
+private extension JSONValue {
+    /// A message frame at a later `log_id`.
+    func merging(logID: String) -> JSONValue {
+        guard var params = self["params"]?.objectValue else { return self }
+        params["log_id"] = .string(logID)
+        return ["method": self["method"]!, "params": .object(params)]
+    }
+}

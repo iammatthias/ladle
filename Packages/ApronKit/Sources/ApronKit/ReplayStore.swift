@@ -278,15 +278,18 @@ public struct ReplayStore: Sendable, Equatable {
     /// Reactions per entry across every user's set, entries that differ only in U+FE0F counted
     /// as one (§4.7), in code point order. Nil for a tombstone, an unloaded message, or a message
     /// without a non-empty set.
-    public func reactions(on messageID: LogID) -> [ReactionSummary]? {
-        guard let snapshot = messages[messageID], !snapshot.isTombstone, let sets = reactions[messageID] else { return nil }
+    /// `replacing` puts one user's set in place of the stored one, as a set queued on this device.
+    public func reactions(on messageID: LogID, replacing own: (userID: String, emojis: [String])? = nil) -> [ReactionSummary]? {
+        guard let snapshot = messages[messageID], !snapshot.isTombstone else { return nil }
+        var sets = (reactions[messageID] ?? [:]).mapValues { (userID: $0.from.userID, emojis: $0.emojis) }
+        if let own { sets[own.userID] = own }
         var summaries: [String: ReactionSummary] = [:]
         for set in sets.values {
             for emoji in set.emojis {
                 let key = ReactionEntry.key(emoji)
                 var summary = summaries[key] ?? ReactionSummary(key: key, emoji: emoji, userIDs: [])
                 if emoji.unicodeScalars.count > summary.emoji.unicodeScalars.count { summary.emoji = emoji }
-                summary.userIDs.append(set.from.userID)
+                summary.userIDs.append(set.userID)
                 summaries[key] = summary
             }
         }

@@ -155,6 +155,7 @@ public final class SessionStore {
             await session.stop()
             session.forgetKept(of: nil)
         }
+        if let serverStore { OutboxFile(directory: serverStore.directory, id: id).remove() }
         historyFiles?.remove(server: id, userID: nil)
         historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
         reminders.removeAll(server: id)
@@ -184,7 +185,7 @@ public final class SessionStore {
         let session = ServerSession(record: record, tokens: tokens, positions: positions, mediaSettings: mediaSettings, addedRooms: addedRooms,
                                     roomArrangement: roomArrangement, seenReactions: seenReactions,
                                     keeping: keeping, proposals: proposals, linkPreviews: linkPreviews, receiptSettings: receiptSettings,
-                                    environment: environment)
+                                    outboxFile: serverStore.map { OutboxFile(directory: $0.directory, id: record.id) }, environment: environment)
         session.onRecordChange = { [weak self] changed in self?.accountChanged(changed) }
         session.onInput = { [weak self] in self?.attention.input() }
         if attention.idle { session.setIdle(true, inputAt: attention.inputAt) }

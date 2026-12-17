@@ -624,8 +624,8 @@ final class UploadSessionTests: XCTestCase {
         XCTAssertEqual(session.outbox[0].state, .sent(LogID("500")!), "the message itself went")
         let item = session.outbox[1]
         XCTAssertEqual(item.state, .failed("The file is larger than this server accepts."))
-        XCTAssertEqual(item.attachments.map(\.title), ["big.mov"])
-        XCTAssertEqual(item.text, "")
+        XCTAssertEqual(item.message?.attachments.map(\.title), ["big.mov"])
+        XCTAssertEqual(item.message?.text, "")
         XCTAssertTrue(session.uploadProgress.isEmpty)
 
         session.retry(item.id)

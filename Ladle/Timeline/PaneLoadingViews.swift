@@ -7,6 +7,8 @@ import SwiftUI
 struct LoadingPill: View {
     let label: String
     let rising: Bool
+    /// A check in place of the spinner, for work that is over ("Back online").
+    var done = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var shown = false
@@ -15,7 +17,11 @@ struct LoadingPill: View {
         let shadow = Tokens.Shadow.float
         let float = colorScheme == .light ? shadow.light : shadow.dark
         HStack(spacing: Tokens.Space.s2) {
-            Spinner(period: reduceMotion ? 2.4 : 0.8)
+            if done {
+                Image(systemName: "checkmark").imageScale(.small).foregroundStyle(Palette.accent)
+            } else {
+                Spinner(period: reduceMotion ? 2.4 : 0.8)
+            }
             Text(label).apText(.sm).foregroundStyle(Palette.inkMuted).lineLimit(1)
         }
         .padding(.vertical, Tokens.Space.s1)
@@ -49,6 +55,32 @@ struct LoadingPill: View {
                 .rotationEffect(.degrees(turn * 360))
             }
         }
+    }
+}
+
+/// apron-web's offline pill: a cloud and "Offline – Showing local history", only as wide as its
+/// words, centred under the header. Its × puts it away until the network goes again.
+struct OfflinePill: View {
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s1) {
+            Label("Offline – Showing local history", systemImage: "icloud.slash")
+                .apText(.sm, .medium)
+                .foregroundStyle(Palette.ink)
+                .padding(.leading, Tokens.Space.s3)
+            Button("Dismiss", systemImage: "xmark", action: dismiss)
+                .labelStyle(.iconOnly)
+                .imageScale(.small)
+                .foregroundStyle(Palette.inkMuted)
+                .frame(width: Tokens.Size.touchTarget, height: Tokens.Size.touchTarget)
+                .contentShape(Rectangle())
+        }
+        .frame(height: Tokens.Control.lg)
+        .background(Palette.raised, in: Capsule())
+        .overlay(Capsule().strokeBorder(Palette.line))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 

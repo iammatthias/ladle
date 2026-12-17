@@ -55,6 +55,8 @@ public struct SettleFlag: Hashable, Sendable {
 public struct PaneLoading: Hashable, Sendable {
     /// apron-web's `RECONNECT_QUIET_MS`.
     public static let quiet: TimeInterval = 1.5
+    /// apron-web's `BACK_ONLINE_MS`: how long Back online stays once the outbox is done.
+    public static let backOnlineHeld: TimeInterval = 3
 
     public struct Input: Hashable, Sendable {
         /// A short drop's way back, before signing in again (`ServerSession.reconnectingQuietly`).
@@ -69,12 +71,23 @@ public struct PaneLoading: Hashable, Sendable {
         public var away = false
         /// Away with no network (`ServerSession.isOffline`): the pane reads what is kept at once.
         public var offline = false
+        /// The connection's state shows as a problem (`ConnectionState.isProblem`).
+        public var problem = false
+        public var signedIn = false
+        /// Messages from others in this room since the session last went away.
+        public var came = 0
+        /// Queued actions sent since the session last went away.
+        public var sent = 0
+        /// The outbox still has something to send.
+        public var queueBusy = false
 
         public init(reconnecting: Bool = false, paneCatchingUp: Bool = false, othersCatchingUp: Bool = false,
-                    loadingOlder: Bool = false, isThread: Bool = false, away: Bool = false, offline: Bool = false) {
+                    loadingOlder: Bool = false, isThread: Bool = false, away: Bool = false, offline: Bool = false,
+                    problem: Bool = false, signedIn: Bool = false, came: Int = 0, sent: Int = 0, queueBusy: Bool = false) {
             (self.reconnecting, self.paneCatchingUp, self.othersCatchingUp, self.loadingOlder, self.isThread) =
                 (reconnecting, paneCatchingUp, othersCatchingUp, loadingOlder, isThread)
-            (self.away, self.offline) = (away, offline)
+            (self.away, self.offline, self.problem, self.signedIn) = (away, offline, problem, signedIn)
+            (self.came, self.sent, self.queueBusy) = (came, sent, queueBusy)
         }
     }
 
@@ -88,9 +101,17 @@ public struct PaneLoading: Hashable, Sendable {
         /// Offline, or away past the first quiet moments, as apron-web's `readingLocally`: the pane
         /// shows what this device kept and no loading placeholders (`ServerSession.paneContent`).
         public var readingLocally = false
+        /// apron-web's offline pill, "Offline – Showing local history", past the first quiet moments.
+        public var offline = false
+        /// "Back online · 2 new messages · 1 sent" over the foot of the timeline, after a drop the
+        /// pane said (offline, or a problem), once this room has caught up: while the outbox sends,
+        /// and `backOnlineHeld` after.
+        public var backOnline: String?
 
-        public init(pill: String? = nil, catchingUpLine: Bool = false, older: String? = nil, readingLocally: Bool = false) {
+        public init(pill: String? = nil, catchingUpLine: Bool = false, older: String? = nil, readingLocally: Bool = false,
+                    offline: Bool = false, backOnline: String? = nil) {
             (self.pill, self.catchingUpLine, self.older, self.readingLocally) = (pill, catchingUpLine, older, readingLocally)
+            (self.offline, self.backOnline) = (offline, backOnline)
         }
     }
 
@@ -104,6 +125,12 @@ public struct PaneLoading: Hashable, Sendable {
     /// When the session last went away, which starts the quiet moments before it reads locally.
     private var awaySince: Date?
     private var awayQuietEnds: Date?
+    /// This time away showed as offline or a problem, so coming back says so.
+    private var outageShown = false
+    /// Back online: what came meanwhile, as counted when it showed.
+    private var backOnlineCame: Int?
+    /// When the outbox went idle while Back online shows; it goes `backOnlineHeld` later.
+    private var backOnlineIdleSince: Date?
     private var pillWords = ""
     private var olderWords = ""
     public private(set) var shown = Shown()
@@ -112,7 +139,7 @@ public struct PaneLoading: Hashable, Sendable {
 
     /// When `shown` changes by itself if the input stays as it is: `advance(to:)` then.
     public var nextChange: Date? {
-        [quietEnds, awayQuietEnds, checking.nextChange, updating.nextChange, olderFlag.nextChange].compactMap(\.self).min()
+        [quietEnds, awayQuietEnds, backOnlineIdleSince?.addingTimeInterval(Self.backOnlineHeld), checking.nextChange, updating.nextChange, olderFlag.nextChange].compactMap(\.self).min()
     }
 
     /// Takes the input as of `now`. Changes due before then happen first at their own times, so
@@ -137,15 +164,39 @@ public struct PaneLoading: Hashable, Sendable {
         checking.set(source, at: now)
         updating.set(!quiet && !input.paneCatchingUp && !checking.isOn && input.othersCatchingUp, at: now)
         olderFlag.set(input.loadingOlder, at: now)
+        let offline = input.offline && !awayQuiet
+        if input.away, offline || input.problem { outageShown = true }
+        if input.away || !input.signedIn {
+            backOnlineCame = nil
+            backOnlineIdleSince = nil
+        } else if outageShown, !input.paneCatchingUp, !checking.isOn {
+            outageShown = false
+            backOnlineCame = input.came
+        }
+        if backOnlineCame != nil {
+            if input.queueBusy {
+                backOnlineIdleSince = nil
+            } else if let idle = backOnlineIdleSince {
+                if now >= idle.addingTimeInterval(Self.backOnlineHeld) { (backOnlineCame, backOnlineIdleSince) = (nil, nil) }
+            } else {
+                backOnlineIdleSince = now
+            }
+        }
         // The words follow the work while it goes on, and stay as they were while the pill lingers.
         if source { pillWords = input.reconnecting ? "Reconnecting…" : input.isThread ? "Checking for new replies…" : "Checking for new messages…" }
         if input.loadingOlder { olderWords = input.isThread ? "Loading earlier replies…" : "Loading earlier messages…" }
         shown = Shown(pill: checking.isOn ? pillWords : nil, catchingUpLine: updating.isOn && !checking.isOn,
                       older: olderFlag.isOn ? olderWords : nil,
-                      readingLocally: input.offline || (input.away && !awayQuiet))
+                      readingLocally: input.offline || (input.away && !awayQuiet), offline: offline,
+                      backOnline: backOnlineCame.map { Self.backOnlineWords(came: $0, sent: input.sent) })
     }
 
     public mutating func advance(to now: Date) { update(input, at: now) }
+
+    static func backOnlineWords(came: Int, sent: Int) -> String {
+        (["Back online"] + (came > 0 ? ["\(came) new \(came == 1 ? "message" : "messages")"] : []) + (sent > 0 ? ["\(sent) sent"] : []))
+            .joined(separator: " · ")
+    }
 }
 
 extension ServerSession {
@@ -170,7 +221,12 @@ extension ServerSession {
         PaneLoading.Input(reconnecting: reconnectingQuietly, paneCatchingUp: isCatchingUp(roomID),
                           othersCatchingUp: wait(.history) == nil && histories.keys.contains { $0 != roomID && isCatchingUp($0) },
                           loadingOlder: histories[roomID]?.loading == .older,
-                          isThread: store.room(roomID)?.parentRoomID != nil, away: isAway, offline: isOffline)
+                          isThread: store.room(roomID)?.parentRoomID != nil, away: isAway, offline: isOffline,
+                          problem: !reconnectingQuietly && ConnectionState(status)?.isProblem == true, signedIn: status == .signedIn,
+                          came: wentAway.map { mark in
+                              timeline(roomID).count { message in (mark.after.map { message.messageID > $0 } ?? true) && !isYou(message.from.userID) }
+                          } ?? 0,
+                          sent: queueSent - (wentAway?.sentBefore ?? queueSent), queueBusy: outbox.contains { $0.state == .sending })
     }
 
     /// Not signed in, with an account to sign back in as: a way back, a wait between attempts,
@@ -207,7 +263,7 @@ extension ServerSession {
     /// What your dot says while it is the dashed ring: the connection's state in words.
     public var ownPresenceWords: String? {
         guard status != .signedIn, ownPresence != nil else { return nil }
-        return ConnectionState(status)?.title(record)
+        return isOffline ? "Offline" : ConnectionState(status)?.title(record)
     }
 }
 

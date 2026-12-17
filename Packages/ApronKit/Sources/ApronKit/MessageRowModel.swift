@@ -39,7 +39,7 @@ public struct MessageRowModel {
     /// The outbox item behind the row, while the message sent from this device still has the
     /// item's row: the row is dimmed while it sends, `statusLine` words its state, and each upload
     /// the server has not stored yet shows the file this device is sending (`localFiles`).
-    public let pending: ServerSession.PendingMessage?
+    public let pending: QueuedAction?
     /// Under the text while the message is queued: "Sending…", or "Not sent." with the reason.
     public let statusLine: String?
     /// The file behind each `upload` embed of a message sent from this device, by the embed's
@@ -55,16 +55,12 @@ public struct MessageRowModel {
 
     @MainActor
     public init(_ message: MessageSnapshot, in session: ServerSession, sessions: (URL) -> [ServerSession] = { _ in [] },
-                pending: ServerSession.PendingMessage? = nil) {
+                pending: QueuedAction? = nil) {
         self.message = message
         self.pending = pending
-        statusLine = switch pending?.state {
-        case .sending?: "Sending…"
-        case .failed(let reason)?: "Not sent. \(reason)"
-        case .sent?, nil: nil
-        }
+        statusLine = pending.flatMap { $0.sentID == nil ? session.words(for: $0) : nil }
         let uploads = message.embedList.enumerated().filter { $0.element.kind == "upload" }
-        localFiles = Dictionary(uniqueKeysWithValues: zip(uploads, pending?.attachments ?? []).map { ($0.offset, $1) })
+        localFiles = Dictionary(uniqueKeysWithValues: zip(uploads, pending?.message?.attachments ?? []).map { ($0.offset, $1) })
         name = session.displayName(for: message.from)
         roles = session.roles(of: message.from)
         mentionsYou = session.mentionsYou(message)
