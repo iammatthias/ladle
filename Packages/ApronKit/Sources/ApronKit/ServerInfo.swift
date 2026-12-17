@@ -21,6 +21,8 @@ public struct ServerInfo: Hashable, Sendable {
     public var agent: String?
     public var capabilities: [String]
     public var welcome: String?
+    /// A short label for a scheme (§3.2), such as `{"external": "Acme SSO"}`, cleaned to one line.
+    public var labels: [String: String]
     /// The server's plain display name; without it, clients show its address.
     public var title: String?
     /// CommonMark: what the server is about.
@@ -42,6 +44,7 @@ public struct ServerInfo: Hashable, Sendable {
         agent = params["agent"]?.stringValue
         capabilities = Self.strings(params["capabilities"]) ?? []
         welcome = params["welcome"]?.stringValue
+        labels = Self.labels(params["labels"])
         title = params["title"]?.stringValue
         description = params["description"]?.stringValue
         avatar = params["avatar"]?.stringValue

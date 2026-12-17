@@ -4,8 +4,7 @@ import SwiftUI
 
 /// Adds a server and signs in to it in one sheet, as the web's ConnectScreen: the Apron
 /// project's demo server as one tap or any server's address with a pointer to hosting your own,
-/// "Sign in with" what the server offers (Passkey, Token, Email, External, Guest), and the
-/// fields for that method. Opened for a
+/// "Sign in with" what the server offers, by its labels (§3.2), and the fields for that method. Opened for a
 /// saved server, it signs in again and can change the name and origin. Adding a server, a
 /// scanned, pasted or tapped sign-in link fills in the address and the token together; nothing
 /// connects until you tap Connect (link.apron.chat SPEC §6).
@@ -85,11 +84,11 @@ struct ConnectView: View {
                     }
                     VStack(alignment: .leading, spacing: Tokens.Space.s1) {
                         Text("Sign in with").apText(.sm, .semibold).foregroundStyle(Palette.inkMuted)
-                        Picker("Sign in with", selection: $form.method) {
-                            ForEach(methods) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(minHeight: Tokens.Size.touchTarget)
+                        SignInChoicePicker(choices: choices, selection: Binding {
+                            form.choice(in: choices)?.id ?? ""
+                        } set: { id in
+                            if let choice = choices.first(where: { $0.id == id }) { form.choose(choice) }
+                        })
                     }
                     methodFields
                     DisclosureGroup("Name and origin", isExpanded: $showsOrigin) {
@@ -380,6 +379,11 @@ struct ConnectView: View {
     private var existing: ServerSession? { record.flatMap { store.session(for: $0.id) } }
 
     private var methods: [ConnectForm.Method] { ConnectForm.methods(offered: (session ?? existing)?.server) }
+
+    /// The methods by the server's labels, with its external ways each their own (`ext:auth_external`).
+    private var choices: [SignInChoice] {
+        ConnectForm.choices(offered: (session ?? existing)?.server, host: form.url.flatMap { url in url.host().map { $0 + (url.port.map { ":\($0)" } ?? "") } })
+    }
 
     /// The address a code was sent to, while the sheet waits for it.
     private var pendingEmail: String? { (session ?? existing)?.pendingEmail }

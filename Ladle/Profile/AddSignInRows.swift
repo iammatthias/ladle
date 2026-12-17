@@ -42,14 +42,14 @@ struct AddSignInRows: View {
         }
         if adding == nil {
             if offered.contains("webauthn") {
-                Button("Add Passkey", systemImage: "person.badge.key") { addPasskey() }
+                Button("Add \(session.server?.labels["webauthn"] ?? "Passkey")", systemImage: "person.badge.key") { addPasskey() }
                     .disabled(busy || session.status != .signedIn || !session.passkeysUsable)
                 if !session.passkeysUsable, let host = session.record.url.host() {
                     Text(PasskeyDomains.unavailableWords(for: host)).formFooter()
                 }
             }
             if offered.contains("email") {
-                Button("Add Email", systemImage: "envelope") { adding = Adding(scheme: .email) }
+                Button("Add \(session.server?.labels["email"] ?? "Email")", systemImage: "envelope") { adding = Adding(scheme: .email) }
                     .disabled(busy || session.status != .signedIn)
             }
             if offered.contains("external") {

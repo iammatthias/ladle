@@ -38,6 +38,8 @@ public struct ConnectForm: Sendable {
     public var label = ""
     public var origin = ""
     public var method = Method.token
+    /// The `ext:auth_external` way picked, by its id, while `method` is External.
+    public var externalOption: String?
     /// Typed or pasted. A pasted sign-in link fills the form in (`accept(_:)`).
     public var token = "" {
         didSet {

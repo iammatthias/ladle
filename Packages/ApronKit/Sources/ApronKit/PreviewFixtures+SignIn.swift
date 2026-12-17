@@ -1,7 +1,7 @@
 import Foundation
 
-/// A server that signs in every way (passkeys, email, its own page, a token, guests), for the
-/// sign-in screenshots, in a store of its own so the two-server world stays as it is: one
+/// A server that signs in every way (passkeys, email, two ways on its own page, a token by its
+/// label, guests), for the sign-in screenshots, in a store of its own so the two-server world stays as it is: one
 /// account signed in with a token alone (the "add a sign-in" nudge), one passkey account whose
 /// saved token the server refused (held for a tap), and one not signed in.
 extension PreviewFixtures {
@@ -13,8 +13,10 @@ extension PreviewFixtures {
 
     private static let ownerGreeting: JSONValue = [
         "apron": 11, "auth": ["webauthn", "email", "external", "token", "guest"], "agent": "aprond/0.11",
-        "title": "Owner", "capabilities": ["history", "rooms", "status", "ext", "ext:bio"],
+        "title": "Owner", "capabilities": ["history", "rooms", "status", "ext", "ext:bio", "ext:auth_external"],
         "welcome": "Guests can read along. Create a passkey to post.",
+        "labels": ["external": "Owner login", "token": "Invite code"],
+        "ext": ["auth_external": ["options": [["id": "github", "label": "GitHub"], ["id": "bluesky", "label": "Bluesky"]]]],
     ]
 
     private static var owner: PreviewServer.Script {
