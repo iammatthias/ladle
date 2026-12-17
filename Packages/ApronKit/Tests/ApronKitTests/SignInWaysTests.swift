@@ -466,6 +466,15 @@ final class SignInWaysTests: XCTestCase {
         XCTAssertEqual(sent, 1, "nothing but the begin went out")
     }
 
+    func testALoopbackServerAnywhereIn127Slash8SignsInOnItsOwnHTTPPage() async throws {
+        await session.stop()
+        session = makeSession(ServerRecord(id: record.id, url: URL(string: "ws://127.0.0.2:8080/ws")!))
+        let (_, authorization) = try await begin(result: ["external": ["url": "http://127.0.0.2:8080/oauth/authorize"]])
+        XCTAssertEqual(authorization.request.resource, "http://127.0.0.2:8080", "a ws:// loopback server's origin is http://")
+        XCTAssertEqual(query(authorization)["resource"], "http://127.0.0.2:8080")
+        XCTAssertEqual(authorization.request.url.host(), "127.0.0.2")
+    }
+
     func testAnExternalPageThatIsNotHTTPSIsRefused() async throws {
         do {
             _ = try await begin(result: ["external": ["url": "javascript:alert(1)"]])

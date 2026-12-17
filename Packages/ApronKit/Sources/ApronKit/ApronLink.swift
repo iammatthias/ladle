@@ -158,15 +158,8 @@ public struct ApronLink: Hashable, Sendable {
               parts.user == nil, parts.password == nil, parts.fragment == nil else { return nil }
         switch parts.scheme {
         case "wss": return url
-        case "ws": return isLoopback(host) ? url : nil
+        case "ws": return Loopback.contains(host) ? url : nil
         default: return nil
         }
-    }
-
-    private static func isLoopback(_ host: String) -> Bool {
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if bare == "localhost" || bare.hasSuffix(".localhost") || bare == "::1" { return true }
-        let octets = bare.split(separator: ".", omittingEmptySubsequences: false)
-        return octets.count == 4 && octets.first == "127" && octets.allSatisfy { UInt8($0) != nil }
     }
 }

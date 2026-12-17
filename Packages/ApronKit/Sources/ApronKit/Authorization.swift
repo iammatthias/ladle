@@ -30,9 +30,14 @@ public struct External: Hashable, Sendable {
     }
 }
 
+/// A loopback host (`schema/apron.schema.json`'s `External.url`): `localhost` or a name under
+/// it, `127.0.0.0/8`, or `[::1]`.
 enum Loopback {
     static func contains(_ host: String) -> Bool {
-        ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
+        let bare = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if bare == "localhost" || bare.hasSuffix(".localhost") || bare == "::1" { return true }
+        let octets = bare.split(separator: ".", omittingEmptySubsequences: false)
+        return octets.count == 4 && octets[0] == "127" && octets.allSatisfy { UInt8($0) != nil }
     }
 }
 
