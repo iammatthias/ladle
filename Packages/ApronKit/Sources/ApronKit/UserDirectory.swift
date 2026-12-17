@@ -33,6 +33,14 @@ public struct UserDirectory: Hashable, Sendable {
         renamed[old] = new
     }
 
+    /// The server removed the account (§3.3.3): its kept object, and the old `user_id`s that
+    /// led to it, go.
+    public mutating func forget(_ userID: String) {
+        let id = current(userID)
+        kept[id] = nil
+        renamed = renamed.filter { $0.value != id && $0.key != id }
+    }
+
     public mutating func replace(with complete: UserObject) {
         kept[complete.userID] = complete.json.objectValue ?? [:]
     }

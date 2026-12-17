@@ -126,6 +126,25 @@ public struct ReplayStore: Sendable, Equatable {
         return true
     }
 
+    /// The server removed the account and its records (§3.3.3, `user` with `new: {}`): its
+    /// messages, reaction sets and memberships go, in every room.
+    public mutating func forget(user userID: String) {
+        for (id, snapshot) in messages where snapshot.from.userID == userID {
+            messages[id] = nil
+            unhome(id, from: snapshot.roomID)
+            reactions[id] = nil
+        }
+        for id in reactions.keys { reactions[id]?[userID] = nil }
+        for roomID in members.keys { members[roomID]?.entries[userID] = nil }
+        for (roomID, log) in membershipLogs {
+            membershipLogs[roomID] = log.compactMap { record in
+                var record = record
+                record.entries.removeAll { $0.user.userID == userID }
+                return record.entries.isEmpty ? nil : record
+            }
+        }
+    }
+
     /// Starts a room's member list from a complete `members` listing, current as of `asOf`.
     /// Memberships already received above `asOf` stay on top; without a position, the list
     /// replaces everything and every membership overrides it.

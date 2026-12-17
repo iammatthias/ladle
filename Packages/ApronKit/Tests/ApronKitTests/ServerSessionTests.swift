@@ -2380,6 +2380,31 @@ final class ServerSessionTests: XCTestCase {
         XCTAssertFalse(session.isYou("bob"))
     }
 
+    func testAnAccountTheServerRemovedIsForgottenWithItsMessagesReactionsAndMemberships() async throws {
+        session.start()
+        let socket = await transport(0)
+        try await signInAsGuest(on: socket)
+        await socket.deliver(["method": "user", "params": ["new": ["user_id": "spam", "name": "Spam"]]])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "200", "log_id": "200", "room_id": "general", "from": ["user_id": "spam"], "body": ["text": "buy now"]]])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "201", "log_id": "201", "room_id": "general", "from": ["user_id": "bob"], "body": ["text": "hi"]]])
+        await socket.deliver(["method": "reactions", "params": [
+            "log_id": "202", "message_id": "201", "room_id": "general", "reactions": [["from": ["user_id": "spam"], "emojis": ["👍"]]]]])
+        await socket.deliver(["method": "room_update", "params": [
+            "memberships": [["log_id": "203", "room_id": "general", "members": [["user": ["user_id": "spam"], "joined": true]]]]]])
+        await eventually("installed") {
+            session.store.reactionSets(on: LogID("201")!).count == 1 && !session.store.membershipLog(of: "general").isEmpty
+        }
+
+        await socket.deliver(["method": "user", "params": ["new": [:], "old": ["user_id": "spam"]]])
+        await eventually("forgotten") { session.store.message(LogID("200")!) == nil }
+        XCTAssertNil(session.users.user("spam"))
+        XCTAssertEqual(session.store.messages(in: "general").map(\.messageID), [LogID("201")!], "the others' messages stay")
+        XCTAssertEqual(session.store.reactionSets(on: LogID("201")!), [])
+        XCTAssertFalse(session.store.membershipLog(of: "general").contains { $0.entries.contains { $0.user.userID == "spam" } })
+    }
+
     func testARefusedQueuedMessageStaysAsNotSent() async throws {
         session.start()
         let socket = await transport(0)

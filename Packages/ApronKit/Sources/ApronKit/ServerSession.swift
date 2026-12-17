@@ -900,6 +900,10 @@ public final class ServerSession {
                 if current.userID == you?.userID, let kept = users.user(current.userID) { you = UserObject(kept) }
                 if current.userID == you?.userID, let chosen = current.json["status"]?.stringValue { chosenStatus = chosen }
             }
+            if params?["new"]?.objectValue?.isEmpty == true, let removed = UserObject(params?["old"]) {
+                users.forget(removed.userID)
+                store.forget(user: removed.userID)
+            }
             if let current = UserObject(params?["new"]) {
                 if let old = UserObject(params?["old"]), old.userID != current.userID {
                     if old.userID == you?.userID { followRename(from: old.userID, to: current.userID) } else { users.rename(from: old.userID, to: current.userID) }
