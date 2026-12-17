@@ -1,8 +1,10 @@
 import Foundation
 
 /// Where an Apron link that reaches the app, or a tapped reminder, goes (link.apron.chat SPEC):
-/// a sign-in link with the `state` of this device's own proposal continues it on the server it
-/// went to, whatever `server` the link names (§2.1); any other sign-in link for a saved server
+/// a sign-in link with the `state` of this device's own proposal continues it only when its
+/// `server` is the server the proposal went to, and is dropped otherwise (§4.11.2: else a server
+/// could pass this device's `state` on to another, and receive the token that one sends); any
+/// other sign-in link for a saved server
 /// asks first (`SignInLinkPrompt`), since it never signs in by itself (§6); a place on a saved
 /// server opens; and a link to another server opens the Connect sheet to add it, which opens the
 /// place once signed in.
@@ -15,6 +17,8 @@ import Foundation
 public enum LinkRoute: Hashable, Sendable {
     /// The link answers `proposal`, a sign-in or an addition this device made.
     case proposal(Proposal, token: String)
+    /// A link with this device's `state` from another server than the proposal's: not used.
+    case dropped(String)
     case signIn(ServerRecord, TokenPayload)
     case place(UUID, ApronLink)
     case addServer(TokenPayload, place: ApronLink)
@@ -27,8 +31,9 @@ public enum LinkRoute: Hashable, Sendable {
     /// link's place (`ServerSession.placeCard`).
     public init?(_ link: ApronLink, records: [ServerRecord], proposal: Proposal? = nil, preferred: UUID? = nil,
                  sees: (UUID) -> Bool = { _ in true }) {
-        if let token = link.token, let proposal, records.contains(where: { $0.id == proposal.server }) {
-            self = .proposal(proposal, token: token)
+        if let token = link.token, let proposal {
+            let proposedTo = records.first { $0.id == proposal.server }?.url
+            self = proposedTo != nil && link.server == proposedTo ? .proposal(proposal, token: token) : .dropped(Self.otherServerWords)
             return
         }
         guard let server = link.server else { return nil }
@@ -52,6 +57,8 @@ public enum LinkRoute: Hashable, Sendable {
             self = .chooseAccount(AccountChoice(link: link, token: nil, accounts: pool))
         }
     }
+
+    public static let otherServerWords = "Ladle didn’t use this sign-in link: it came from another server than the one you asked to sign in to."
 }
 
 /// The accounts a link could go to, for the user to pick one: the saved records on the link's

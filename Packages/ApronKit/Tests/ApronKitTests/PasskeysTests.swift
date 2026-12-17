@@ -166,17 +166,6 @@ final class SignInLinksTests: XCTestCase {
         XCTAssertNotNil(proposals.find("s8", now: now))
     }
 
-    @MainActor
-    func testALinkWithOurStateGoesToItsProposalWhateverServerItNames() throws {
-        let proposals = Proposals()
-        let own = Proposal(scheme: .email, kind: .signIn, server: home.id, state: "q8Rz", expires: now.addingTimeInterval(60))
-        proposals.remember(own, now: now)
-        let link = try XCTUnwrap(ApronLink(URL(string: "https://link.apron.chat/#server=wss://elsewhere.example/ws&token=Hk41&state=q8Rz")!))
-        XCTAssertEqual(LinkRoute(link, records: [home], proposal: proposals.find(link.state, now: now)), .proposal(own, token: "Hk41"))
-        let foreign = try XCTUnwrap(ApronLink(URL(string: "https://link.apron.chat/#server=wss://home.example/ws&token=Hk41&state=zzz")!))
-        XCTAssertEqual(LinkRoute(foreign, records: [home], proposal: nil), .signIn(home, TokenPayload(token: "Hk41", server: home.url)))
-    }
-
     func testASignInPageMustBeHTTPSOrLoopbackHTTP() {
         XCTAssertTrue(SignInPage.accepts(URL(string: "https://chat.example/sso?p=Qm7x")!))
         XCTAssertTrue(SignInPage.accepts(URL(string: "http://127.0.0.1:8080/sso")!))

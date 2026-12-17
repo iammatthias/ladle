@@ -97,6 +97,23 @@ final class LinkRouteTests: XCTestCase {
         XCTAssertEqual(choice.route(home.id), .place(home.id, place))
     }
 
+    @MainActor
+    func testALinkWithOurStateContinuesOnlyFromTheServerItWentTo() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let proposals = Proposals()
+        let own = Proposal(scheme: .email, kind: .signIn, server: home.id, state: "q8Rz", expires: now.addingTimeInterval(60))
+        proposals.remember(own, now: now)
+        let back = try link("https://link.apron.chat/#server=wss://home.example/ws&token=Hk41&state=q8Rz")
+        XCTAssertEqual(LinkRoute(back, records: [home], proposal: proposals.find(back.state, now: now)), .proposal(own, token: "Hk41"))
+        let elsewhere = try link("https://link.apron.chat/#server=wss://elsewhere.example/ws&token=Hk41&state=q8Rz")
+        XCTAssertEqual(LinkRoute(elsewhere, records: [home], proposal: proposals.find(elsewhere.state, now: now)),
+                       .dropped("Ladle didn’t use this sign-in link: it came from another server than the one you asked to sign in to."))
+        XCTAssertEqual(LinkRoute(back, records: [], proposal: own), .dropped(LinkRoute.otherServerWords), "its server is no longer saved")
+        let foreign = try link("https://link.apron.chat/#server=wss://home.example/ws&token=Hk41&state=zzz")
+        XCTAssertEqual(LinkRoute(foreign, records: [home], proposal: nil), .signIn(home, TokenPayload(token: "Hk41", server: home.url)),
+                       "another device's state asks first")
+    }
+
     func testAnAccountWithoutANameIsItsUserID() {
         var record = home
         record.account = ServerRecord.Account(userID: "sam", scheme: "email")

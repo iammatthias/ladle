@@ -152,12 +152,12 @@ public struct ConnectForm: Sendable {
         }
     }
 
-    /// The `state` of a sign-in link pasted into the token or code field, which says whether it
-    /// answers this device's own proposal (§4.11.2).
-    public var pastedLinkState: String? {
+    /// A sign-in link pasted into the token or code field, whose `state` says whether it answers
+    /// this device's own proposal (§4.11.2).
+    public var pastedLink: ApronLink? {
         let text = method == .token ? token : code
         guard text.contains("token=") else { return nil }
-        return ApronLink(text.trimmingCharacters(in: .whitespacesAndNewlines))?.state
+        return ApronLink(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Pasted or typed text: a sign-in fills in, anything else lands in the token field as typed.

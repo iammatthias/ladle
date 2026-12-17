@@ -427,11 +427,19 @@ struct ConnectView: View {
                 }
                 let returnURL = SignInPage.returnURL(origin: session.record.origin, domains: .app)
                 guard let signIn = form.signIn(pendingEmail: session.pendingEmail, pendingPage: session.pendingPage, returnURL: returnURL) else { return }
-                // A pasted link with this device's own `state` continues that proposal (§4.11.2).
-                if case .token(let token) = signIn, let proposal = store.proposals.find(form.pastedLinkState, now: Date()),
-                   proposal.kind == .signIn, proposal.server == session.record.id {
-                    try await session.signIn(link: token, proposal: proposal)
-                    return finish(session)
+                // A pasted link with this device's own `state` continues that proposal, only from
+                // the server it went to (§4.11.2).
+                if case .token = signIn, let link = form.pastedLink {
+                    switch LinkRoute(link, records: store.records, proposal: store.proposals.find(link.state, now: Date())) {
+                    case .proposal(let proposal, let token) where proposal.kind == .signIn && proposal.server == session.record.id:
+                        try await session.signIn(link: token, proposal: proposal)
+                        return finish(session)
+                    case .dropped(let words):
+                        error = words
+                        return
+                    default:
+                        break
+                    }
                 }
                 switch try await session.signIn(signIn) {
                 case .signedIn: finish(session)

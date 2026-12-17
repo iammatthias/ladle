@@ -145,6 +145,8 @@ struct RootView: View {
                     linkOutcome = proposal.kind == .addition ? additionErrorText(error, scheme: proposal.scheme.rawValue) : errorText(error)
                 }
             }
+        case .dropped(let words):
+            linkOutcome = words
         case .signIn(let record, let prefill):
             guard let session = store.session(for: record.id) else { return }
             askedLink = AskedLink(session: session, token: prefill.token)
