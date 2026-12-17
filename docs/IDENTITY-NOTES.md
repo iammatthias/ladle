@@ -62,8 +62,11 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   otherwise (`LinkRoute.dropped`); any other sign-in link for a saved server opens
   `SignInLinkPrompt`'s dialog (`App/SignInLinkDialog.swift`: Sign In, and Add It where an account
   is signed in there), and presents its token as `token`.
-- A token goes only to the address it came from (§3.2.1): changing a saved record's address
-  forgets its token and account before it reconnects (`ServerSession.update`).
+- A token goes only to the address it came from (§3.2.1): a saved record whose address changes
+  becomes a new record under a new id (`SessionStore.update`). Nothing keyed by the old id (its
+  token, queued actions, kept history, drafts) can reach the new address, even if the app stops
+  before the old id's files are deleted. The old token is deleted first; if the Keychain refuses,
+  the address does not change and Connect says so (`AddressChangeTests`).
 - Additions (§4.11.1, §4.11.3, §4.12.4, `ServerSession+SignInWays.swift`,
   `ServerSession+Authorization.swift`): Add Email proposes on the signed-in connection, which
   alone takes the code; an Add row for each of the server's external ways begins there and

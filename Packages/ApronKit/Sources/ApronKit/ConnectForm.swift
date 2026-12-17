@@ -226,19 +226,3 @@ public struct ConnectForm: Sendable {
         return saved
     }
 }
-
-extension SessionStore {
-    /// Adds the server, or saves changes to a saved one, and returns its session. A changed
-    /// address or origin has reconnected by the time this returns, so a sign-in that follows
-    /// never goes to the old one.
-    @discardableResult
-    public func save(_ record: ServerRecord) async -> ServerSession {
-        if let existing = session(for: record.id) {
-            if existing.record.url != record.url || existing.record.origin != record.origin || existing.record.label != record.label {
-                await update(record)
-            }
-            return existing
-        }
-        return add(record)
-    }
-}

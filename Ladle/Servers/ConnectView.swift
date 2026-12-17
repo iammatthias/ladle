@@ -401,7 +401,13 @@ struct ConnectView: View {
         passkeyOffer = nil
         Task {
             defer { working = false }
-            let session = await store.save(form.saved(at: url))
+            let session: ServerSession
+            do {
+                session = try await store.save(form.saved(at: url))
+            } catch {
+                self.error = "Couldn’t delete the sign-in saved for the old address, so the server wasn’t changed. Try again."
+                return
+            }
             self.session = session
             for _ in 0 ..< 200 where session.server == nil || session.status == .connecting {
                 if case .stopped = session.status { break }

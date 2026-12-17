@@ -402,30 +402,12 @@ public final class ServerSession {
         status = .offline
     }
 
-    /// Replaces the record; a changed address or origin reconnects, also after a refused upgrade.
-    /// A changed address is another server: the token and account saved for the old one are
-    /// forgotten first, since a token goes only to the address it came from (§3.2.1).
+    /// Replaces the record; a changed origin reconnects, also after a refused upgrade. The
+    /// address never changes: a new one is a new record (`SessionStore.update`).
     public func update(_ newRecord: ServerRecord) async {
-        let moved = newRecord.url != record.url
-        let reconnect = moved || newRecord.origin != record.origin
-        if moved {
-            await stop()
-            await flushKept()
-            try? tokens.setToken(nil, for: record.id)
-            resumable = false
-            heldAccount = nil
-            signInNeeded = nil
-            proposals.removeAll(server: record.id)
-            resetChatState()
-            you = nil
-            chosenStatus = nil
-            server = nil
-        }
+        precondition(newRecord.id == record.id && newRecord.url == record.url, "a new address is a new record")
+        let reconnect = newRecord.origin != record.origin
         record = newRecord
-        if moved {
-            rememberPasskeyPage(since: nil)
-            setAccount(nil)
-        }
         guard reconnect else { return }
         await stop()
         start()

@@ -41,7 +41,7 @@ struct RootView: View {
         .appearance(store.appearance)
         .sheet(item: $connecting) { request in
             ConnectView(store: store, record: request.record, prefill: request.prefill, like: request.like) { id in
-                if request.record == nil { show(id, request.place) }
+                if request.record?.id != id { show(id, request.place) }
             }
         }
         .sheet(item: $choosing, onDismiss: { afterChoosing?(); afterChoosing = nil }) { choice in

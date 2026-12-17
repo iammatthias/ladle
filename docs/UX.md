@@ -250,6 +250,7 @@ The origin is hidden by default because the default (`https://<host>`) is right 
 
 - An address that is not a `ws` or `wss` URL. Inline: "Enter a ws:// or wss:// address." Text without a scheme gets `wss://` added.
 - A server that is already saved. Under the address, "Already in Ladle as Ada. Connecting adds another account on this server." (naming every account saved there). Connect then saves a second record on the server, for the account you sign in as; the first keeps its session. Opened from the server pane's **Add Another Account…**, the sheet starts with that server's address, name and origin, names the server with its description and welcome, and its subtitle reads "Add another account on this server".
+- A saved server's address changed. It becomes a new entry in the same place in the list, signed out, with nothing kept from the old address: its sign-in, queued messages, kept history and drafts are deleted. If the device won't delete the old sign-in, nothing changes and the sheet says "Couldn’t delete the sign-in saved for the old address, so the server wasn’t changed. Try again."
 - The upgrade is refused with 403. "chat.example refused this origin (HTTP 403)." Advanced opens with the Origin field focused.
 - No answer. "Can't reach chat.example." with **Try Again**. "No internet connection" appears when the path monitor reports no route (4.1).
 - `retry_after` at connect. "chat.example is busy. Trying again in 30 s."

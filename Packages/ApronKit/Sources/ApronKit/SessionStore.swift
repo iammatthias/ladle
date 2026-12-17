@@ -142,25 +142,74 @@ public final class SessionStore {
         return startSession(for: record)
     }
 
-    /// Saves an edited record; its session reconnects when the address or origin changed.
-    public func update(_ edited: ServerRecord) async {
-        guard let index = records.firstIndex(where: { $0.id == edited.id }) else { return }
+    /// Adds the server, or saves changes to a saved one, and returns its session. A changed
+    /// address or origin has reconnected by the time this returns, so a sign-in that follows
+    /// never goes to the old one; a changed address is a new record, under the session returned.
+    /// Throws when the old address's token can't be deleted, and then nothing changed.
+    @discardableResult
+    public func save(_ record: ServerRecord) async throws -> ServerSession {
+        if let session = try await update(record) { return session }
+        // A sheet's copy of a record that moved and was then removed is a new server here.
+        let added = movedIDs[record.id] == nil ? record : ServerRecord(url: record.url, label: record.label, origin: record.origin)
+        return add(added)
+    }
+
+    /// Saves an edited record and returns its session; a changed origin reconnects. A changed
+    /// address is another server, so the record starts over under a new id (`move`).
+    @discardableResult
+    public func update(_ edited: ServerRecord) async throws -> ServerSession? {
+        let id = movedIDs[edited.id] ?? edited.id
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return nil }
+        let saved = records[index]
+        if saved.url != edited.url { return try await move(at: index, to: edited) }
+        guard saved.origin != edited.origin || saved.label != edited.label else { return sessions[id] }
         // A sheet edits a copy taken when it opened; who is signed in, and where passkeys last
-        // worked, may have changed since, and the session owns them. A new address forgets them.
+        // worked, may have changed since, and the session owns them.
         var record = edited
-        if let live = sessions[edited.id]?.record, live.url == edited.url {
+        record.id = id
+        if let live = sessions[id]?.record {
             record.account = live.account
             record.passkeyPageSince = live.passkeyPageSince
         }
         records[index] = record
         save()
-        await sessions[record.id]?.update(record)
+        await sessions[id]?.update(record)
+        return sessions[id]
     }
+
+    /// A token goes only to the address it came from (§3.2.1), and the queued actions, kept
+    /// history and drafts were the old server's. Keyed by a new id, none of it can reach the new
+    /// address, even if the app stops before the old id's files are deleted. The old token goes
+    /// first: if the Keychain refuses, nothing changes. No await comes before the record is
+    /// swapped, so `index` still names it.
+    private func move(at index: Int, to edited: ServerRecord) async throws -> ServerSession {
+        let old = records[index]
+        try tokens.setToken(nil, for: old.id)
+        let record = ServerRecord(url: edited.url, label: edited.label, origin: edited.origin)
+        records[index] = record
+        save()
+        movedIDs[old.id] = record.id
+        for (from, to) in movedIDs where to == old.id { movedIDs[from] = record.id }
+        let session = startSession(for: record)
+        await forget(old.id)
+        return session
+    }
+
+    /// Ids moved away from (`move`), to the record each became, for a sheet still holding a copy.
+    private var movedIDs: [UUID: UUID] = [:]
 
     /// Stops the session and forgets the record: its token, kept history, read positions,
     /// reminders, drafts, the descriptions put away there, how its rooms list was arranged and the
     /// reactions seen there. Another account saved on the same server keeps all of its own.
     public func remove(_ id: UUID) async {
+        await forget(id)
+        records.removeAll { $0.id == id }
+        try? tokens.setToken(nil, for: id)
+        save()
+    }
+
+    /// Stops `id`'s session and deletes every file kept for it but the token and its record.
+    private func forget(_ id: UUID) async {
         if let session = sessions.removeValue(forKey: id) {
             await session.stop()
             session.forgetKept(of: nil)
@@ -177,9 +226,6 @@ public final class SessionStore {
         roomArrangement.removeAll(server: id)
         seenReactions.removeAll(server: id)
         positions.remove(server: id)
-        records.removeAll { $0.id == id }
-        try? tokens.setToken(nil, for: id)
-        save()
     }
 
     /// Whether the device has a network, as the app's path monitor last said.
