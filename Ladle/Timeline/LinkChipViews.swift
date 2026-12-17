@@ -38,7 +38,8 @@ enum LinkChipText {
 
 /// A mention (`MentionKey`) in a line of `Text`, as apron-web's `ap-mention`: its words with
 /// `padding` at each side (6 px on the web, #210), `styled` colouring them and `ChipRenderer`
-/// drawing the ground, accent for you and denim-soft for anyone else, with the web's small radius.
+/// drawing the ground, accent for you, faint ink for someone not in the room (#318) and denim-soft
+/// for anyone else, with the web's small radius.
 @MainActor
 enum MentionChipText {
     static func chip(_ mention: MentionChip, _ written: AttributedSubstring, number: Int, padding: CGFloat) -> Text {

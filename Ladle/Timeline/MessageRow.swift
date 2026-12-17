@@ -214,7 +214,8 @@ struct MessageRow: View {
 
 /// Rendered text (`MessageText.blocks`) with its chips drawn as the web's: a room
 /// (`RoomReferenceKey`) and a mention (`MentionKey`) in denim on denim-soft, a mention of you in
-/// on-accent on accent, and a role (`RoleMentionKey`) in denim on denim-soft with a dotted denim
+/// on-accent on accent, one of someone not in the room muted on faint ink (#318: `MentionChipText`
+/// mutes the denim given here), and a role (`RoleMentionKey`) in denim on denim-soft with a dotted denim
 /// rule under it in place of the web's ring, which a run of `Text` cannot draw: it opens nothing.
 /// An Apron link drawn as a chip (`LinkChipKey`) is denim, its detail lighter, and one to another
 /// server ink, its detail muted; `LinkChipText` adds the icon and `ChipRenderer` the ground.
