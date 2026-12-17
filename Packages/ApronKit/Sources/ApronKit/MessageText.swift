@@ -35,7 +35,58 @@ public enum MessageText {
             hard.inlinePresentationIntent = nil
             parsed.replaceSubrange(run.range, with: hard)
         }
-        return BlockReader.blocks(parsed, source: text).map { $0.mapText { decorated($0, emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you, absent: absent) } }
+        return BlockReader.blocks(parsed, source: text).map {
+            $0.mapText { decorated(spoilered($0), emoji: emoji, rooms: rooms, links: links, mentions: mentions, you: you, absent: absent) }
+        }
+    }
+
+    /// Each Markdown `||text||` outside code as a spoiler (`SpoilerKey`), its bars gone, as
+    /// apron-web's rule (#294), which follows strikethrough with `|` for `~`: a pair of bars opens
+    /// before text and closes after it, so `a || b` stays as written; a spoiler holds emphasis,
+    /// links, code and chips; one inside another is part of it; and in an odd run of bars the one
+    /// left over stays as text, outside the spoiler (`|||x|||` is `|`, `x` hidden, `|`). Inline
+    /// only: one block's text at a time. Unlike the web, a bar written escaped (`\|`) counts, since
+    /// the parser has dropped the backslash by now.
+    static func spoilered(_ text: AttributedString) -> AttributedString {
+        let characters = Array(text.characters)
+        guard characters.count >= 4, characters.contains("|") else { return text }
+        var code = [Bool](repeating: false, count: characters.count)
+        for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            let lower = text.characters.distance(from: text.startIndex, to: run.range.lowerBound)
+            for at in lower ..< lower + text[run.range].characters.count { code[at] = true }
+        }
+        var markers: [(at: Int, opens: Bool, closes: Bool)] = []
+        var at = 0
+        while at < characters.count {
+            guard characters[at] == "|", !code[at] else { at += 1; continue }
+            var end = at
+            while end < characters.count, characters[end] == "|", !code[end] { end += 1 }
+            let opens = end < characters.count && !characters[end].isWhitespace
+            let closes = at > 0 && !characters[at - 1].isWhitespace
+            var mark = at + ((end - at) % 2 == 1 && opens ? 1 : 0)
+            while mark + 1 < end { markers.append((mark, opens, closes)); mark += 2 }
+            at = end
+        }
+        var open: [Int] = []
+        var pairs: [(from: Int, to: Int)] = []
+        for marker in markers {
+            if marker.closes, let opener = open.popLast() {
+                pairs.append((opener, marker.at))
+            } else if marker.opens {
+                open.append(marker.at)
+            }
+        }
+        let spoilers = pairs.filter { pair in !pairs.contains { $0.from < pair.from && pair.to < $0.to } }.sorted { $0.from < $1.from }
+        guard !spoilers.isEmpty else { return text }
+        var out = text
+        let index = { (offset: Int) in out.characters.index(out.startIndex, offsetBy: offset) }
+        for (number, spoiler) in spoilers.enumerated() {
+            out[index(spoiler.from + 2) ..< index(spoiler.to)][SpoilerKey.self] = number
+        }
+        for bars in pairs.flatMap({ [$0.from, $0.to] }).sorted(by: >) {
+            out.removeSubrange(index(bars) ..< index(bars + 2))
+        }
+        return out
     }
 
     /// The body's blocks as one string (`MessageBlock.flattened`), for its runs.
@@ -195,10 +246,11 @@ public enum MessageText {
         }
     }
 
-    /// The distinct links in the text as rendered, in order.
-    public static func links(_ body: JSONValue?) -> [URL] {
+    /// The distinct links in the text as rendered, in order; without those in a spoiler when
+    /// `inSpoilers` is false, as a link preview leaves them (#294).
+    public static func links(_ body: JSONValue?, inSpoilers: Bool = true) -> [URL] {
         var seen = Set<URL>()
-        return attributed(body).runs.compactMap(\.link).filter { seen.insert($0).inserted }
+        return attributed(body).runs.filter { inSpoilers || $0[SpoilerKey.self] == nil }.compactMap(\.link).filter { seen.insert($0).inserted }
     }
 
     /// apron-web's `BARE_URL` on unescaped text: from `http(s)://`, or `apron:?` where a scheme
@@ -247,6 +299,13 @@ public struct MentionChip: Hashable, Sendable {
     public var userID: String
     public var isYou: Bool
     public var isAbsent = false
+}
+
+/// Marks a spoiler's text (`MessageText.spoilered`), by its number in the block, hidden until
+/// it is shown.
+public enum SpoilerKey: AttributedStringKey {
+    public typealias Value = Int
+    public static let name = "ApronSpoiler"
 }
 
 /// Marks a mention in rendered text (`MessageText.attributed`).

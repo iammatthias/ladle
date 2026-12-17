@@ -179,7 +179,7 @@ public enum LiveTextEdit {
 }
 
 /// Markdown still arriving, settled for display only, as apron-web's `settleMarkdown`: an open
-/// code fence is closed, and in the last paragraph an open code span and an odd `**` or `~~`
+/// code fence is closed, and in the last paragraph an open code span and an odd `**`, `~~` or `||`
 /// are closed after the text so far (or held back with nothing after them); a link whose
 /// destination has not closed shows as its label, an unclosed `[` as its text, and a last line
 /// that is only a list marker or a setext underline waits.
@@ -233,7 +233,7 @@ public enum LiveMarkdown {
         }
         tail = holdBackLink(tail)
         var open: [(mark: String, at: Int)] = []
-        for mark in ["~~", "**"] {
+        for mark in ["~~", "**", "||"] {
             guard let at = unmatched(withoutCodeSpans(tail), mark) else { continue }
             let utf16 = Array(tail.utf16)
             let after = String(decoding: utf16[(at + 2)...], as: UTF16.self)
@@ -309,7 +309,8 @@ public enum LiveMarkdown {
                 }
             }
             if let closed {
-                for i in index..<closed { units[i] = 0x20 }
+                // Not spaces: a code span is text a mark can open or close next to.
+                for i in index..<closed { units[i] = 0x78 }
                 index = closed
             } else {
                 index = end
@@ -326,7 +327,9 @@ public enum LiveMarkdown {
         var index = 0
         while index + markUnits.count <= units.count {
             if Array(units[index..<(index + markUnits.count)]) == markUnits, index == 0 || units[index - 1] != 0x5C {
-                found.append(index)
+                // Space on both sides (`a || b`) opens and closes nothing (apron-web #294).
+                let spaced = { (at: Int) in at >= 0 && at < units.count && [0x20, 0x09, 0x0A].contains(units[at]) }
+                if !(spaced(index - 1) && spaced(index + markUnits.count)) { found.append(index) }
                 index += markUnits.count
             } else {
                 index += 1

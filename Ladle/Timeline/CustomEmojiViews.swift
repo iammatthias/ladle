@@ -49,15 +49,32 @@ struct EmojiText: View {
     @Environment(\.dynamicTypeSize) private var dynamic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.roleFace) private var face
+    @Environment(\.openURL) private var openURL
+    /// The spoilers (`SpoilerKey`) tapped to show; the rest stay hidden.
+    @State private var shownSpoilers: Set<Int> = []
 
     var body: some View {
         let (line, chips) = drawn()
-        if chips > 0 {
-            line.textRenderer(ChipRenderer(mentionHeight: mentionHeight))
-        } else {
-            line
+        Group {
+            if chips > 0 {
+                line.textRenderer(ChipRenderer(mentionHeight: mentionHeight))
+            } else {
+                line
+            }
         }
+        .environment(\.openURL, OpenURLAction { url in
+            // A hidden spoiler is a link of its own, so a tap on it shows it rather than following
+            // a link inside it.
+            if url.scheme == Self.spoilerScheme, let number = Int(url.absoluteString.dropFirst(Self.spoilerScheme.count + 1)) {
+                shownSpoilers.insert(number)
+            } else {
+                openURL(url)
+            }
+            return .handled
+        })
     }
+
+    private static let spoilerScheme = "ladle-spoiler"
 
     /// The scale Dynamic Type gives this role.
     private var scale: CGFloat { ScaledRole.size(role, at: fixed ?? dynamic) / role.size }
@@ -68,7 +85,8 @@ struct EmojiText: View {
         ((role == .title || role == .display ? role.leading : Tokens.Leading.ui) + 2) * scale
     }
 
-    /// The line, read by VoiceOver as its words, and how many chips (links and mentions) it holds.
+    /// The line, read by VoiceOver as its words (a hidden spoiler as "spoiler"), and how many
+    /// chips (links, mentions and spoilers) it holds.
     private func drawn() -> (Text, Int) {
         let size = ScaledRole.size(role, at: fixed ?? dynamic)
         let font = UIFont.systemFont(ofSize: size)
@@ -76,10 +94,26 @@ struct EmojiText: View {
         var out = Text("")
         var spoken = ""
         var chips = 0
-        for (key, chip, mention, range) in text.runs[CustomEmojiKey.self, LinkChipKey.self, MentionKey.self] {
+        var spoiler: (number: Int, chip: Int)?
+        for (key, chip, mention, hidden, range) in text.runs[CustomEmojiKey.self, LinkChipKey.self, MentionKey.self, SpoilerKey.self] {
             let written = text[range]
+            if let hidden, !shownSpoilers.contains(hidden) {
+                // Hidden: a hatched bar the words' size, chips and emoji in it drawn as clear text.
+                if spoiler?.number != hidden {
+                    chips += 1
+                    spoken += "spoiler"
+                    spoiler = (hidden, chips)
+                }
+                var piece = AttributedString(written)
+                piece.foregroundColor = .clear
+                piece.backgroundColor = nil
+                piece.link = URL(string: "\(Self.spoilerScheme):\(hidden)")
+                out = Text("\(out)\(Text(piece).customAttribute(ChipMark(number: chips, ground: .spoiler)))")
+                continue
+            }
             if let mention {
                 chips += 1
+                spoiler = nil
                 spoken += String(written.characters)
                 out = Text("\(out)\(MentionChipText.chip(mention, written, number: chips, padding: 6 * scale))")
                 continue
@@ -87,21 +121,35 @@ struct EmojiText: View {
             if let chip {
                 if !chip.isDetail {
                     chips += 1
+                    spoiler = nil
                     spoken += chip.chip.spoken
                 }
                 out = Text("\(out)\(LinkChipText.part(chip, written, number: chips))")
                 continue
             }
-            guard let key, let emoji = catalog?[key], let image = EmojiImages.shared.image(emoji, height: font.lineHeight, reduceMotion: reduceMotion) else {
-                out = Text("\(out)\(Text(AttributedString(written)))")
+            var piece: Text
+            if let key, let emoji = catalog?[key], let image = EmojiImages.shared.image(emoji, height: font.lineHeight, reduceMotion: reduceMotion) {
+                piece = Text("")
+                // Adjacent copies of one key share a run.
+                for _ in 0 ..< written.characters.count / key.count {
+                    piece = Text("\(piece)\(Text(Image(uiImage: image)).baselineOffset(font.descender))")
+                    spoken += emoji.label
+                }
+            } else {
+                piece = Text(AttributedString(written))
                 spoken += String(written.characters)
-                continue
             }
-            // Adjacent copies of one key share a run.
-            for _ in 0 ..< written.characters.count / key.count {
-                out = Text("\(out)\(Text(Image(uiImage: image)).baselineOffset(font.descender))")
-                spoken += emoji.label
+            if let hidden {
+                // Shown: on a faint ground, as the web's, so it still reads as one.
+                if spoiler?.number != hidden {
+                    chips += 1
+                    spoiler = (hidden, chips)
+                }
+                piece = piece.customAttribute(ChipMark(number: chips, ground: .spoilerShown))
+            } else {
+                spoiler = nil
             }
+            out = Text("\(out)\(piece)")
         }
         return (out.accessibilityLabel(spoken), chips)
     }

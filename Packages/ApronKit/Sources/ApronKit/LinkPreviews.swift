@@ -24,14 +24,14 @@ public struct LinkPreview: Codable, Hashable, Sendable {
 
 extension MessageSnapshot {
     /// The link this device may fetch a preview for: the first one it may fetch among the
-    /// message's first three links (its text's links, then `link` embeds without `og`). Nil once
+    /// message's first three links (its text's links outside spoilers, then `link` embeds without `og`). Nil once
     /// any embed on the message carries an `og`, the sender's or the server's, which then is
     /// the preview.
     public var unfurlURL: URL? {
         let embeds = embedList
         guard !embeds.contains(where: { $0.og != nil && $0.upload == nil }) else { return nil }
         var seen = Set<URL>()
-        let links = (MessageText.links(body) + embeds.filter { $0.kind == "link" }.compactMap(\.url))
+        let links = (MessageText.links(body, inSpoilers: false) + embeds.filter { $0.kind == "link" }.compactMap(\.url))
             .filter { seen.insert($0).inserted }
         return links.prefix(3).first(where: LinkPreviews.mayFetch)
     }

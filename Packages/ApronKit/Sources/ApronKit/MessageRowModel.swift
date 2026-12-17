@@ -80,7 +80,8 @@ public struct MessageRowModel {
         unfurl = message.unfurlURL
         unfurledEmbed = unfurl.flatMap { [embeds] url in embeds.first { $0.embed.kind == "link" && $0.embed.url == url }?.index }
         let absentNote = session.store.room(message.roomID)?.parentRoomID == nil ? "not in this room" : "not in this thread"
-        spokenText = EmojiKeys.spoken(Self.notingAbsent(Self.chipsSpoken(shown.plainText, in: blocks, session: session), in: blocks, note: absentNote),
+        let written = shown.body?["format"]?.stringValue == "markdown" ? MessageText.maskingSpoilers(shown.plainText, as: "spoiler") : shown.plainText
+        spokenText = EmojiKeys.spoken(Self.notingAbsent(Self.chipsSpoken(written, in: blocks, session: session), in: blocks, note: absentNote),
                                       catalog: session.emojiCatalog)
         replyLine = message.replyTo.map { target in
             let quoted = session.store.message(target)

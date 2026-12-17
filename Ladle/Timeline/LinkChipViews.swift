@@ -65,7 +65,7 @@ enum MentionChipText {
 
 /// Which chip a run of laid-out text belongs to, and the ground drawn behind it.
 struct ChipMark: TextAttribute {
-    enum Ground: Hashable { case place, elsewhere, mention, mentionYou, mentionAbsent }
+    enum Ground: Hashable { case place, elsewhere, mention, mentionYou, mentionAbsent, spoiler, spoilerShown }
     let number: Int
     let ground: Ground
 }
@@ -74,7 +74,8 @@ struct ChipMark: TextAttribute {
 /// `box-decoration-break: clone`): denim-soft for a place on this server or a mention, a
 /// `line-strong` outline for a place on another server, accent for a mention of you, and 14%
 /// muted ink for someone not in the room or thread (#318). A link chip's ground is its words'
-/// height; a mention's is `mentionHeight`, centered on them.
+/// height; a mention's is `mentionHeight`, centered on them, as is a hidden spoiler's muted bar,
+/// hatched with the timeline's ground (#372). A shown spoiler keeps 10% ink behind its words.
 struct ChipRenderer: TextRenderer {
     var mentionHeight: CGFloat
 
@@ -106,6 +107,22 @@ struct ChipRenderer: TextRenderer {
                     default: Palette.denimSoft
                     }
                     ctx.fill(shape.path(in: ground), with: .color(color))
+                case .spoiler:
+                    let rect = piece.rect
+                    let bar = shape.path(in: CGRect(x: rect.minX, y: rect.midY - mentionHeight / 2, width: rect.width, height: mentionHeight))
+                    ctx.fill(bar, with: .color(Palette.inkMuted))
+                    var hatch = ctx
+                    hatch.clip(to: bar)
+                    var stripes = Path()
+                    var x = rect.minX - mentionHeight
+                    while x < rect.maxX {
+                        stripes.move(to: CGPoint(x: x, y: rect.midY + mentionHeight / 2))
+                        stripes.addLine(to: CGPoint(x: x + mentionHeight, y: rect.midY - mentionHeight / 2))
+                        x += 5
+                    }
+                    hatch.stroke(stripes, with: .color(Palette.timeline.opacity(0.22)), lineWidth: 2)
+                case .spoilerShown:
+                    ctx.fill(shape.path(in: piece.rect), with: .color(Palette.ink.opacity(0.1)))
                 }
             }
             ctx.draw(line)

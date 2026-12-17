@@ -4,7 +4,8 @@ extension MessageText {
     /// A body as plain text for where it is not rendered (a reply's quote, a one-line preview),
     /// as apron-web's `plainTextOf`: a `markdown` body without its syntax, so `**0 errors**` reads
     /// "0 errors", code keeps what is in it and a link shows its text, with each block on its own
-    /// line and typed line breaks kept (`breaks: true`). Any other format is the text as written.
+    /// line and typed line breaks kept (`breaks: true`), and each spoiler `▒▒▒▒▒` however long
+    /// (#294). Any other format is the text as written.
     /// Mentions stay as written but for a role's, which reads `@role` as its chip does, outside
     /// code; bidirectional overrides are dropped (§3.5.2).
     public static func plain(_ body: JSONValue?) -> String {
@@ -15,18 +16,33 @@ extension MessageText {
         options.appliesSourcePositionAttributes = true
         guard let parsed = try? AttributedString(markdown: breaking, options: options) else { return text }
         let lines = TaskList.lines(of: breaking).map { Array($0.utf8) }
-        var out = ""
-        var block: Int?
+        var blocks: [(id: Int?, range: Range<AttributedString.Index>)] = []
         for run in parsed.runs {
             let id = run.presentationIntent?.components.first?.identity
-            if let block, id != block { out += "\n" }
-            let starts = id != block
-            block = id
-            var written = String(parsed[run.range].characters)
-            if starts, let marker = taskMarker(run, written, lines) { written.removeFirst(marker) }
-            let code = run.inlinePresentationIntent?.contains(.code) == true
-                || run.presentationIntent?.components.contains { if case .codeBlock = $0.kind { true } else { false } } == true
-            out += code ? written : roleChips(written)
+            if let last = blocks.last, last.id == id {
+                blocks[blocks.count - 1].range = last.range.lowerBound ..< run.range.upperBound
+            } else {
+                blocks.append((id, run.range))
+            }
+        }
+        var out = ""
+        for (index, block) in blocks.enumerated() {
+            if index > 0 { out += "\n" }
+            let text = spoilered(AttributedString(parsed[block.range]))
+            var spoiler: Int?
+            for (at, run) in text.runs.enumerated() {
+                if let hidden = run[SpoilerKey.self] {
+                    if hidden != spoiler { out += spoilerMask }
+                    spoiler = hidden
+                    continue
+                }
+                spoiler = nil
+                var written = String(text[run.range].characters)
+                if at == 0, let marker = taskMarker(run, written, lines) { written.removeFirst(marker) }
+                let code = run.inlinePresentationIntent?.contains(.code) == true
+                    || run.presentationIntent?.components.contains { if case .codeBlock = $0.kind { true } else { false } } == true
+                out += code ? written : roleChips(written)
+            }
         }
         return out.split(separator: "\n", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }.joined(separator: "\n")
@@ -43,6 +59,27 @@ extension MessageText {
               lines[position.startLine - 1][position.startColumn - 1] == UInt8(ascii: "["),
               let marker = TaskList.marker(written), marker.length < written.count || written.last?.isWhitespace == true else { return nil }
         return marker.length
+    }
+
+    /// What shows for a spoiler where text isn't rendered, as apron-web's.
+    public static let spoilerMask = "▒▒▒▒▒"
+
+    /// Markdown as written with each spoiler (`spoilered`) as `mask`, for VoiceOver, which reads
+    /// the text as written.
+    public static func maskingSpoilers(_ written: String, as mask: String) -> String {
+        let text = spoilered(AttributedString(written))
+        var out = ""
+        var spoiler: Int?
+        for run in text.runs {
+            if let hidden = run[SpoilerKey.self] {
+                if hidden != spoiler { out += mask }
+                spoiler = hidden
+            } else {
+                spoiler = nil
+                out += String(text[run.range].characters)
+            }
+        }
+        return out
     }
 
     /// What a body's embeds are, in a word, for a preview of a message with no text (a quote, a

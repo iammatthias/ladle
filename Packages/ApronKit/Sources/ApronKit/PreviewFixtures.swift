@@ -319,7 +319,7 @@ public enum PreviewFixtures {
     | demo | `https://web.apron.chat` | no | 2 left |
 
     ---
-    Raw <b>HTML</b> stays text.
+    Raw <b>HTML</b> stays text. ||Spoilers|| hide until tapped, ||then show @Sam||.
     """
 
     /// A task list as people post them: ticked and not, nested, a mention in an item, and a long
