@@ -764,6 +764,14 @@ public final class ServerSession {
         Task { await drainOutbox() }
     }
 
+    /// After an addition, which changes no one (§4.10, §4.11.3, §4.12.4): a `token` in its
+    /// result replaces the saved one (§3.2.1), and without one the saved token stays.
+    func saveRotatedToken(from result: JSONValue) throws {
+        guard let token = result["token"]?.stringValue else { return }
+        try tokens.setToken(token, for: record.id)
+        resumable = true
+    }
+
     private static let roomListParams: JSONValue = ["filter": "joined", "members": true]
 
     /// A joined listing that failed for the moment is asked again on its connection, 5 s later,

@@ -119,9 +119,8 @@ extension ServerSession {
         let rooms = signsIn ? try await connection.send("room_list", params: ["filter": "joined", "members": true]) : nil
         let result = try await auth.value
         guard let identity = UserObject(result["you"]) else { throw Failure.notSignedIn }
-        if let account, action == .register {
-            try await adoptSignIn(identity, result: result, method: account.scheme, presented: nil, registered: true, rooms: nil,
-                                  on: connection, keepsState: true, added: account.added)
+        if account != nil, action == .register {
+            try saveRotatedToken(from: result)
             noteAdded("webauthn")
         } else {
             try await adoptSignIn(identity, result: result, method: "webauthn", presented: nil, registered: true, rooms: rooms,
@@ -157,7 +156,8 @@ extension ServerSession {
     /// wrong code leaves it open to try again.
     public func approveAddition(code: String) async throws {
         guard let pending = pendingAddition, pending.connection == connectionNumber else { throw Failure.noAddition }
-        _ = try await request("auth", ["scheme": "email", "token": .string(code.trimmingCharacters(in: .whitespacesAndNewlines))])
+        let result = try await request("auth", ["scheme": "email", "token": .string(code.trimmingCharacters(in: .whitespacesAndNewlines))])
+        try saveRotatedToken(from: result)
         proposals.forget(pending.state)
         pendingAddition = nil
         noteAdded("email")
@@ -179,7 +179,8 @@ extension ServerSession {
         guard server?.auth.contains("email") == true else {
             throw PasskeyError.failed("This server does not sign in with email, so no address can be added")
         }
-        _ = try await request("auth", ["scheme": "email", "token": .string(token)])
+        let result = try await request("auth", ["scheme": "email", "token": .string(token)])
+        try saveRotatedToken(from: result)
         if let proposal { proposals.forget(proposal.state) }
         if let proposal, pendingAddition?.state == proposal.state { pendingAddition = nil }
         noteAdded("email")

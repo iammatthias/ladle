@@ -387,6 +387,8 @@ final class SignInWaysTests: XCTestCase {
         await socket.deliver(["id": "c4", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
         try await finish.value
         XCTAssertEqual(session.record.account?.methods, ["token", "webauthn"])
+        XCTAssertEqual(try tokens.token(for: record.id), "apron_invite_x", "a finish without a token keeps the saved one")
+        XCTAssertTrue(session.resumable)
         XCTAssertNil(session.record.passkeyPageSince, "only a login is remembered")
         let count = await socket.sentLog.count
         XCTAssertEqual(count, 4, "no room listing: adding a passkey signs no one in")
@@ -494,8 +496,9 @@ final class SignInWaysTests: XCTestCase {
         let finish = Task { try await session.finish(authorization, returnedTo: URL(string: "app.ladle.ios:/signed-in?code=Hk41x9&state=q8Rz&iss=https://chat.example")!) }
         let redeemed = await frames(socket, count: 4)
         XCTAssertEqual(redeemed[3], #"{"id":"c4","method":"auth","params":{"client_id":"app.ladle.ios","code":"Hk41x9","code_verifier":"q8Rz","redirect_uri":"app.ladle.ios:/signed-in","scheme":"external"}}"#)
-        await socket.deliver(["id": "c4", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await socket.deliver(["id": "c4", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "st_3"]])
         try await finish.value
+        XCTAssertEqual(try tokens.token(for: record.id), "st_3", "the token the addition rotated to replaces the saved one")
         XCTAssertEqual(session.record.account?.methods, ["token", "external"])
         XCTAssertEqual(session.status, .signedIn)
 
@@ -530,11 +533,36 @@ final class SignInWaysTests: XCTestCase {
         let approve = Task { try await session.approveAddition(code: "418092") }
         let approval = await frames(socket, count: 4)
         XCTAssertEqual(approval[3], #"{"id":"c4","method":"auth","params":{"scheme":"email","token":"418092"}}"#)
-        await socket.deliver(["id": "c4", "result": [:]])
+        await socket.deliver(["id": "c4", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "st_4"]])
         try await approve.value
+        XCTAssertEqual(try tokens.token(for: record.id), "st_4", "the token the addition rotated to replaces the saved one")
         XCTAssertEqual(session.record.account?.methods, ["token", "email"])
         XCTAssertNil(session.wayBack)
         XCTAssertEqual(session.status, .signedIn)
+    }
+
+    func testAnEmailLinkAddedToAnAccountSavesARotatedTokenAndKeepsTheSavedOneOtherwise() async throws {
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let signIn = Task { try await session.signIn(.token("apron_invite_x")) }
+        _ = await frames(socket, count: 2)
+        await socket.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await socket.deliver(["id": "c2", "result": ["joined": []]])
+        _ = try await signIn.value
+
+        let first = Task { try await session.approveAddition(link: "Hk41x9", proposal: nil) }
+        let sent = await frames(socket, count: 3)
+        XCTAssertEqual(sent[2], #"{"id":"c3","method":"auth","params":{"scheme":"email","token":"Hk41x9"}}"#)
+        await socket.deliver(["id": "c3", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        try await first.value
+        XCTAssertEqual(try tokens.token(for: record.id), "apron_invite_x", "a result without a token keeps the saved one")
+
+        let second = Task { try await session.approveAddition(link: "Jm52y0", proposal: nil) }
+        _ = await frames(socket, count: 4)
+        await socket.deliver(["id": "c4", "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "st_5"]])
+        try await second.value
+        XCTAssertEqual(try tokens.token(for: record.id), "st_5", "the token the addition rotated to replaces the saved one")
     }
 
     func testAPasskeyAddedToAnAccountKeepsHowItSignedIn() async throws {

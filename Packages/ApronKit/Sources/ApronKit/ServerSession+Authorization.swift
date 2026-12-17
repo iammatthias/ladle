@@ -61,7 +61,7 @@ extension ServerSession {
             }
             var params = redemption.params
             params["scheme"] = "external"
-            _ = try await request("auth", .object(params))
+            try saveRotatedToken(from: try await request("auth", .object(params)))
             noteAdded("external")
         case .passkey(.login, _, let since):
             let stopped = if case .stopped = status { true } else { false }
