@@ -1,5 +1,5 @@
 #!/bin/zsh
-# build.sh [build|test|shots <dir>]
+# build.sh [build|test|shots <dir>|smoke <dir>]
 # Builds or tests the Ladle scheme with DerivedData in ./build. Tests need a simulator: the
 # "Ladle iPhone" device if it exists, else set DEST. A build with no simulator runtime falls
 # back to the generic iOS Simulator destination.
@@ -8,6 +8,8 @@
 # and contrast.json to <dir>; it needs no simulator. LADLE_SHOTS_ONLY=<text> takes only the
 # shots whose file name contains it. Each checkout's renderer gets its own bundle id: two
 # copies under one id, from two worktrees, both stall until the timeout and write nothing.
+# `smoke <dir>` runs LadleLiveSmoke's UI test against the public demo server on the simulator DEST
+# names (`platform=iOS Simulator,id=<udid>`), from a fresh install, and writes its screenshots to <dir>.
 set -o pipefail
 cd "$(dirname "$0")"
 ACTION=${1:-build}
@@ -30,6 +32,26 @@ if [[ $ACTION == shots ]]; then
     "${DERIVED_DATA:-build}/Build/Products/Debug-maccatalyst/LadleShots.app/Contents/MacOS/LadleShots" -ApplePersistenceIgnoreState YES 2>/dev/null
   ls "$OUT" | wc -l | xargs echo "files in $OUT:"
   exit
+fi
+
+if [[ $ACTION == smoke ]]; then
+  OUT=${2:?usage: DEST=... build.sh smoke <dir>}
+  [[ $DEST == *id=* ]] || { echo "set DEST='platform=iOS Simulator,id=<udid>'" >&2; exit 1; }
+  [[ -f Config/Domains.xcconfig ]] || cp Config/Domains.example.xcconfig Config/Domains.xcconfig
+  xcodegen generate -q
+  scripts/associated-domains.sh
+  xcrun simctl uninstall "${DEST##*id=}" app.ladle.ios 2>/dev/null
+  OUT=${OUT:A}
+  RESULT="$OUT/smoke.xcresult"
+  rm -rf "$RESULT"
+  mkdir -p "$OUT"
+  xcodebuild -project Ladle.xcodeproj -scheme LadleLiveSmoke -destination "$DEST" \
+    -derivedDataPath "${DERIVED_DATA:-build}" -resultBundlePath "$RESULT" test 2>&1 \
+    | grep -E "error:|BUILD|Test Case.*(passed|failed)|Executed|TEST|XCTAssert"
+  STATUS=${pipestatus[1]}
+  xcrun xcresulttool export attachments --path "$RESULT" --output-path "$OUT" >/dev/null 2>&1
+  ls "$OUT" | grep -c png | xargs echo "screenshots in $OUT:"
+  exit $STATUS
 fi
 
 if [[ $ACTION == test && -z $NO_FIXTURE_CHECK ]]; then

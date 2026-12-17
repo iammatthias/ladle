@@ -121,6 +121,18 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: "$(TEST_HOST)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Ladle.app/Ladle"
+  # Live: the public demo server through the UI. Its own scheme keeps it out of `test`.
+  LadleLiveSmoke:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LadleLiveSmoke
+    dependencies:
+      - target: Ladle
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Ladle
 schemes:
   Ladle:
     build:
@@ -136,3 +148,11 @@ schemes:
         LadleShots: all
     run:
       config: Debug
+  LadleLiveSmoke:
+    build:
+      targets:
+        Ladle: all
+        LadleLiveSmoke: [test]
+    test:
+      targets:
+        - LadleLiveSmoke
