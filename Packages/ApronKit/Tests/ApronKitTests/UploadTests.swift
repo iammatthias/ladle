@@ -594,7 +594,7 @@ final class UploadSessionTests: XCTestCase {
     }
 
     func testAttachmentsGoAsUploadEmbedsAndAreWrittenToTheirURLsInOrder() async throws {
-        session.post("Before the fix:", in: "general", attachments: [attachment("before.jpg"), attachment("notes.pdf", "application/pdf")])
+        try session.post("Before the fix:", in: "general", attachments: [attachment("before.jpg"), attachment("notes.pdf", "application/pdf")])
         let frame = await sent(2)
         XCTAssertEqual(frame, #"{"id":"q-c3","method":"message","params":{"body":{"embeds":[{"kind":"upload","title":"before.jpg"},{"kind":"upload","title":"notes.pdf"}],"format":"markdown","text":"Before the fix:"},"room_id":"general"}}"#)
         await socket.deliver(["id": "q-c3", "result": ["message_id": "500", "embeds": [
@@ -615,7 +615,7 @@ final class UploadSessionTests: XCTestCase {
 
     func testARefusedWriteComesBackAsNotSentAndRetriesAsItsOwnMessage() async throws {
         writes.release()
-        session.post("", in: "general", attachments: [attachment("big.mov", "video/quicktime")])
+        try session.post("", in: "general", attachments: [attachment("big.mov", "video/quicktime")])
         _ = await sent(2)
         await socket.deliver(["id": "q-c3", "result": ["message_id": "500", "embeds": [
             ["embed_id": "e1", "kind": "upload", "write_url": "https://chat.example/write/t1"],
@@ -634,7 +634,7 @@ final class UploadSessionTests: XCTestCase {
     }
 
     func testAResultWithoutWriteURLsLeavesTheAttachmentNotSent() async throws {
-        session.post("hi", in: "general", attachments: [attachment("a.jpg")])
+        try session.post("hi", in: "general", attachments: [attachment("a.jpg")])
         _ = await sent(2)
         await socket.deliver(["id": "q-c3", "result": ["message_id": "500"]])
         await eventually("not sent") { session.outbox.last?.state == .failed("The server didn't accept the attachment.") }

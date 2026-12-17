@@ -123,7 +123,8 @@ public enum QueueMark: Hashable, Sendable {
 /// The outbox on this device, one file per account (`ServerRecord.id`): `Outbox/<id>.json` beside
 /// `servers.json`, `{"actions": [...]}` in order, written whole and atomically on each change, so
 /// what waits survives a relaunch. It holds no token. A message with files and a sent message
-/// handing its row over are not kept: neither outlives the launch.
+/// handing its row over are not kept: neither outlives the launch. A failed write leaves the file
+/// as it was and throws.
 public struct OutboxFile: Sendable {
     public let url: URL
 
@@ -136,14 +137,32 @@ public struct OutboxFile: Sendable {
         return (json["actions"]?.arrayValue ?? []).compactMap(QueuedAction.init(kept:))
     }
 
-    func write(_ actions: [QueuedAction]) {
+    func write(_ actions: [QueuedAction]) throws {
         let kept = actions.compactMap(\.kept)
-        guard !kept.isEmpty else { return remove() }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONValue.object(["actions": .array(kept)]).serializedData().write(to: url, options: .atomic)
+        guard !kept.isEmpty else { return try clear() }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONValue.object(["actions": .array(kept)]).serializedData().write(to: url, options: .atomic)
     }
 
-    public func remove() { try? FileManager.default.removeItem(at: url) }
+    public func remove() { try? clear() }
+
+    /// Deletes the file, or, where it can't be deleted, empties it in place, which takes no room,
+    /// so an action that went never comes back at the next launch.
+    func clear() throws {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+        } catch {
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+        }
+    }
+}
+
+/// The device couldn't save the outbox as changed, so what you asked for was not queued.
+public struct OutboxNotKept: LocalizedError, Hashable, Sendable {
+    public var errorDescription: String? { "This device couldn’t save it to send later." }
 }
 
 extension QueuedAction {
@@ -284,10 +303,11 @@ extension ServerSession {
 
     /// Queues a message and sends it now if signed in, or on the next sign-in as the same user.
     /// `text` is the `body.text` to log, sent as written. Commands are not queued: they need a
-    /// connection (UX spec 4.2).
+    /// connection (UX spec 4.2). Throws `OutboxNotKept`, queuing nothing, when the device can't
+    /// save it.
     public func post(_ text: String, in roomID: String, replyTo: LogID? = nil, mentions: [String] = [], links: [Embed] = [],
-                     attachments: [Attachment] = []) {
-        enqueue(.message(QueuedMessage(roomID: roomID, text: text, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)))
+                     attachments: [Attachment] = []) throws {
+        try enqueue(.message(QueuedMessage(roomID: roomID, text: text, replyTo: replyTo, mentions: mentions, links: links, attachments: attachments)))
     }
 
     /// Asks again for a failed action: a refused one as a new request, one never answered as the
@@ -361,13 +381,13 @@ extension ServerSession {
         case .createRoom(let title, _, let parent):
             ("Creating \(title)…", "Creates \(parent == nil ? "room" : "thread") \(title)", "\(title) not created.")
         }
-        switch action.state {
-        case .failed(let reason): return "\(refused) \(reason)"
-        case .sent: return going
-        case .sending:
-            guard status != .signedIn else { return going }
-            return "\(later) once \(isOffline ? "you’re back online" : "reconnected")"
+        let words = switch action.state {
+        case .failed(let reason): "\(refused) \(reason)"
+        case .sent: going
+        case .sending where status == .signedIn: going
+        case .sending: "\(later) once \(isOffline ? "you’re back online" : "reconnected")"
         }
+        return outboxNotKept && action.kept != nil ? words + " Not saved on this device." : words
     }
 
     /// Your reactions on a message as the chips show them: the set waiting to go, else the
@@ -402,32 +422,52 @@ extension ServerSession {
     }
 
     /// Adds an action, merging it with what waits for the same thing, and sends what can go.
-    func enqueue(_ kind: QueuedAction.Kind) {
+    /// Throws `OutboxNotKept`, changing nothing, when the device can't save the outbox as changed.
+    func enqueue(_ kind: QueuedAction.Kind) throws {
+        var next = outbox, adds = true
         switch kind {
         case .reactions(let messageID, _, let emojis):
-            outbox.removeAll { $0.isMergeable && $0.target == messageID && { if case .reactions = $0.kind { true } else { false } }($0) }
+            let isSet = { (action: QueuedAction) in action.target == messageID && { if case .reactions = action.kind { true } else { false } }() }
+            next.removeAll { $0.isMergeable && isSet($0) }
             let stored = you.map { you in store.reactionSets(on: messageID).first { $0.from.userID == you.userID }?.emojis ?? [] } ?? []
-            if queuedReactions(on: messageID) == nil, Set(emojis.map(ReactionEntry.key)) == Set(stored.map(ReactionEntry.key)) { return }
+            if !next.contains(where: { !$0.isFailed && isSet($0) }), Set(emojis.map(ReactionEntry.key)) == Set(stored.map(ReactionEntry.key)) {
+                adds = false
+            }
         case .edit(let snapshot, _):
-            outbox.removeAll { $0.isMergeable && $0.target == snapshot.messageID && { if case .edit = $0.kind { true } else { false } }($0) }
+            next.removeAll { $0.isMergeable && $0.target == snapshot.messageID && { if case .edit = $0.kind { true } else { false } }($0) }
         case .delete(let snapshot):
-            outbox.removeAll { $0.isMergeable && $0.target == snapshot.messageID }
+            next.removeAll { $0.isMergeable && $0.target == snapshot.messageID }
         case .mute(let roomID, _):
-            outbox.removeAll { $0.isMergeable && { if case .mute(roomID, _) = $0.kind { true } else { false } }($0) }
+            next.removeAll { $0.isMergeable && { if case .mute(roomID, _) = $0.kind { true } else { false } }($0) }
         case .createRoom:
             break
         case .join(let roomID), .leave(let roomID):
             let opposite: QueuedAction.Kind = if case .join = kind { .leave(roomID) } else { .join(roomID) }
-            if let index = outbox.lastIndex(where: { $0.isMergeable && $0.kind == opposite }) {
-                outbox.remove(at: index)
-                return
+            if let index = next.lastIndex(where: { $0.isMergeable && $0.kind == opposite }) {
+                next.remove(at: index)
+                adds = false
             }
         case .message:
             break
         }
-        let id = "q-" + environment.makeRequestID()
-        outbox.append(QueuedAction(id: id, requestID: id, kind: kind, userID: you?.userID, queuedAt: environment.now(), state: .sending))
-        Task { await drainOutbox() }
+        if adds {
+            let id = "q-" + environment.makeRequestID()
+            next.append(QueuedAction(id: id, requestID: id, kind: kind, userID: you?.userID, queuedAt: environment.now(), state: .sending))
+        }
+        try keep(next)
+        if adds { Task { await drainOutbox() } }
+    }
+
+    /// Makes `next` the outbox, or leaves it as it was and throws when the device can't save it.
+    private func keep(_ next: [QueuedAction]) throws {
+        guard next != outbox else { return }
+        let (before, wasKept) = (outbox, !outboxNotKept)
+        outbox = next
+        guard outboxNotKept else { return }
+        outbox = before
+        // The failed write left the file holding `before`.
+        if wasKept { outboxNotKept = false }
+        throw OutboxNotKept()
     }
 
     /// How many times an action goes unanswered on a connection still up before it waits for
@@ -595,7 +635,13 @@ extension ServerSession {
     }
 
     func saveOutbox() {
-        outboxFile?.write(outbox)
+        guard let outboxFile else { return }
+        do {
+            try outboxFile.write(outbox)
+            outboxNotKept = false
+        } catch {
+            outboxNotKept = true
+        }
     }
 
     /// A live creation from you that reads as the message in flight (same room, text and reply)

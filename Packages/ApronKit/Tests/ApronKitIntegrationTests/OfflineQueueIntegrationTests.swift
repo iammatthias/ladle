@@ -38,7 +38,7 @@ final class OfflineQueueIntegrationTests: XCTestCase {
 
         await ada.disconnect()
         XCTAssertTrue(ada.queuesWhileAway)
-        ada.post("sent while away", in: "general")
+        try ada.post("sent while away", in: "general")
         try await ada.toggleReaction("👍", on: target)
         XCTAssertEqual(ada.outbox.count, 2)
         XCTAssertEqual(ada.shownReactions(on: target)?.map(\.emoji), ["👍"], "shown at once")

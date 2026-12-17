@@ -40,7 +40,7 @@ extension ServerSession {
     public func setPause(_ end: MuteEnd?) async throws {
         guard !queuesNow else {
             guard offers("status") else { throw Failure.unsupported(capability: "status") }
-            return enqueue(.mute(nil, end))
+            return try enqueue(.mute(nil, end))
         }
         try require("status")
         _ = try await request("status", ["mute": end?.wire(now: environment.now()) ?? .bool(false)])
@@ -50,7 +50,7 @@ extension ServerSession {
     public func setMute(_ roomID: String, _ end: MuteEnd?) async throws {
         guard !queuesNow else {
             guard offers("status") else { throw Failure.unsupported(capability: "status") }
-            return enqueue(.mute(roomID, end))
+            return try enqueue(.mute(roomID, end))
         }
         try require("status")
         _ = try await request("status", ["room_id": .string(roomID), "mute": end?.wire(now: environment.now()) ?? .bool(false)])

@@ -393,7 +393,7 @@ final class KeptHistorySessionTests: XCTestCase {
         XCTAssertTrue(second.acts && second.offers("reactions"), "the reaction chip and the menus are offered")
 
         try await second.toggleReaction("👍", on: LogID("1060")!)
-        second.post("from the tunnel", in: "general")
+        try second.post("from the tunnel", in: "general")
         XCTAssertEqual(second.outbox.map { second.words(for: $0) }, ["Reacts once reconnected", "Sends once reconnected"])
         let silent = await socket.sentLog.count
         XCTAssertEqual(silent, 0)

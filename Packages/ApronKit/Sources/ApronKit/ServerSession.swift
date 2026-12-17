@@ -404,6 +404,7 @@ public final class ServerSession {
         connection = nil
         unavailableMessage = nil
         status = .offline
+        if outboxNotKept { saveOutbox() }
     }
 
     /// Replaces the record; a changed origin reconnects, also after a refused upgrade. The
@@ -1567,6 +1568,9 @@ public final class ServerSession {
     public internal(set) var outbox: [QueuedAction] = [] {
         didSet { if outbox != oldValue { saveOutbox() } }
     }
+    /// The outbox's last save failed, so what waits may not outlive this launch. Each change, and
+    /// `stop`, tries again.
+    public internal(set) var outboxNotKept = false
     @ObservationIgnored var drainingOutbox = false
     /// The queued action whose request awaits its result: for a message, the one an echo from you can be.
     @ObservationIgnored var inFlight: String?
@@ -1615,7 +1619,7 @@ public final class ServerSession {
             guard offers("edit") else { throw Failure.unsupported(capability: "edit") }
             var saved = snapshot
             saved.roomID = roomID
-            return enqueue(.edit(saved, textOnly: textOnly))
+            return try enqueue(.edit(saved, textOnly: textOnly))
         }
         try require("edit")
         let stored = store.message(snapshot.messageID)
@@ -1694,7 +1698,7 @@ public final class ServerSession {
     public func delete(_ message: MessageSnapshot) async throws {
         guard !queuesNow else {
             guard offers("edit") else { throw Failure.unsupported(capability: "edit") }
-            return enqueue(.delete(message))
+            return try enqueue(.delete(message))
         }
         try require("edit")
         _ = try await request("message", ["message_id": message.messageID.json, "room_id": .string(message.roomID), "deleted": true])
@@ -1711,7 +1715,7 @@ public final class ServerSession {
         var mine = (shownReactions(on: messageID) ?? []).filter { $0.userIDs.contains(you.userID) }.map(\.emoji)
         let key = ReactionEntry.key(emoji)
         if let index = mine.firstIndex(where: { ReactionEntry.key($0) == key }) { mine.remove(at: index) } else { mine.append(emoji) }
-        if queues, let roomID = store.message(messageID)?.roomID { return enqueue(.reactions(on: messageID, in: roomID, emojis: mine)) }
+        if queues, let roomID = store.message(messageID)?.roomID { return try enqueue(.reactions(on: messageID, in: roomID, emojis: mine)) }
         if let roomID = store.message(messageID)?.roomID { try await joinFirst(roomID) }
         _ = try await request("reactions", ["message_id": messageID.json, "emojis": .array(mine.map(JSONValue.string))])
     }
@@ -1726,7 +1730,7 @@ public final class ServerSession {
     public func join(_ roomID: String) async throws {
         guard !queuesNow else {
             guard offers("rooms") else { throw Failure.unsupported(capability: "rooms") }
-            return enqueue(.join(roomID))
+            return try enqueue(.join(roomID))
         }
         try await joinNow(roomID)
     }
@@ -1740,7 +1744,7 @@ public final class ServerSession {
     public func leave(_ roomID: String) async throws {
         guard !queuesNow else {
             guard offers("rooms") else { throw Failure.unsupported(capability: "rooms") }
-            return enqueue(.leave(roomID))
+            return try enqueue(.leave(roomID))
         }
         try require("rooms")
         _ = try await request("room_leave", ["room_id": .string(roomID)])
@@ -1757,7 +1761,7 @@ public final class ServerSession {
         if queuesNow, !(parentRoomID.map(self.isPrivate) ?? isPrivate) {
             guard offers("rooms") else { throw Failure.unsupported(capability: "rooms") }
             let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
-            enqueue(.createRoom(title: title, description: trimmed.isEmpty ? nil : trimmed, parent: parentRoomID))
+            try enqueue(.createRoom(title: title, description: trimmed.isEmpty ? nil : trimmed, parent: parentRoomID))
             return nil
         }
         var params: [String: JSONValue] = ["title": .string(title)]

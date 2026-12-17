@@ -2385,7 +2385,7 @@ final class ServerSessionTests: XCTestCase {
         try await signInAsGuest(on: first)
         await first.dropFromServer()
         await eventually("reconnecting") { if case .reconnecting = session.status { true } else { false } }
-        session.post("queued", in: "general")
+        try session.post("queued", in: "general")
         XCTAssertEqual(session.outbox.map(\.message?.text), ["queued"])
         XCTAssertEqual(session.outbox.first?.state, .sending)
 
@@ -2422,7 +2422,7 @@ final class ServerSessionTests: XCTestCase {
         await socket.deliver(["method": "message", "params": ["message_id": "201", "log_id": "201", "room_id": "general", "from": ["user_id": "bob", "name": "Bob"], "body": ["text": "hi"]]])
         await eventually("messages") { session.store.messages(in: "general").count == 2 }
         await session.markRead("general", through: LogID("201")!)
-        session.post("in flight", in: "general")
+        try session.post("in flight", in: "general")
         _ = await frame(socket, 2)
 
         await socket.deliver(["method": "user", "params": ["you": ["user_id": "lovelace", "name": "Ada L"]]])
@@ -2490,7 +2490,7 @@ final class ServerSessionTests: XCTestCase {
         session.start()
         let socket = await transport(0)
         try await signInAsGuest(on: socket)
-        session.post("too much", in: "general")
+        try session.post("too much", in: "general")
         _ = await frame(socket, 2)
         await socket.deliver(["id": "q-c3", "error": ["code": -32003, "message": "Too large"]])
         await eventually("failed") { session.outbox.first?.state == .failed("Too long for this server.") }
@@ -2503,8 +2503,8 @@ final class ServerSessionTests: XCTestCase {
         session.start()
         try await signInAsGuest(on: socket)
         let photo = Attachment(fileURL: URL(filePath: "/tmp/photo.png"), title: "photo.png", contentType: "image/png", byteCount: 10)
-        session.post("look", in: "general", attachments: [photo])
-        session.post("anyway", in: "general")
+        try session.post("look", in: "general", attachments: [photo])
+        try session.post("anyway", in: "general")
         _ = await frame(socket, 2)
         await socket.deliver(["id": "q-c3", "error": ["code": -32002, "message": "Daily upload limit reached",
                                                       "data": ["retry_after": 40_000, "ext": ["limits": "upload"]]]])
@@ -2518,7 +2518,7 @@ final class ServerSessionTests: XCTestCase {
         session.start()
         let socket = await transport(0)
         try await signInAsGuest(on: socket)
-        session.post("hello", in: "general")
+        try session.post("hello", in: "general")
         _ = await frame(socket, 2)
         await socket.deliver(["id": "q-c3", "error": ["code": -32002, "message": "Posting limit reached",
                                                       "data": ["retry_after": 3, "ext": ["limits": "write"]]]])

@@ -47,7 +47,7 @@ final class ComposerIntegrationTests: XCTestCase {
         try await waitFor("bob sees ada typing") { bob.typing["general"]?.map(\.user.userID) == [adaID] }
         XCTAssertEqual(ada.typing, [:], "your own typing never shows, even relayed to your other devices")
 
-        ada.post("hello", in: "general")
+        try ada.post("hello", in: "general")
         try await waitFor("ada's message ends it") { bob.typing["general"] == nil }
         XCTAssertEqual(bob.timeline("general").last?.plainText, "hello")
     }

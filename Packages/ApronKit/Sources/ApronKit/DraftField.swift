@@ -229,7 +229,8 @@ extension ServerSession {
     /// `/live` starts typing live (`startLiveTyping`, its draft kept by `live`), and Send on the
     /// live draft finishes it (`sendLive`).
     /// Returns the room to show after a command, such as the one `/join` named. A failed command,
-    /// or `/live` with files staged, throws `CommandFailure`, holding `draft` to give back.
+    /// `/live` with files staged, or a message the device can't keep to send (`OutboxNotKept`)
+    /// throws `CommandFailure`, holding `draft` to give back.
     @discardableResult
     public func submit(_ draft: ComposerDraft, in roomID: String, live: LiveDraft? = nil) async throws -> String? {
         let field = draft.field
@@ -259,7 +260,13 @@ extension ServerSession {
             let links = linkPreviews.embeds(in: text, dismissed: draft.dismissedPreviews)
             // The body as read now, so the queue never reads it again (`QueuedMessage`).
             let body = if case .message(let body) = action { body } else { text }
-            post(body, in: roomID, replyTo: field.replyTo, mentions: mentions, links: links, attachments: attachments)
+            do {
+                try post(body, in: roomID, replyTo: field.replyTo, mentions: mentions, links: links, attachments: attachments)
+            } catch let error as OutboxNotKept {
+                let reason = error.errorDescription ?? ""
+                postNotice(reason, in: roomID)
+                throw CommandFailure(reason: reason, draft: draft)
+            }
             return nil
         }
         return try await run(action, from: draft, in: roomID, mentions: mentions)

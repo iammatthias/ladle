@@ -130,7 +130,7 @@ final class UploadIntegrationTests: XCTestCase {
         try Data(repeating: 1, count: 1_500_000).write(to: source)
         let attachment = try AttachmentPreparer.prepare(source, title: "big.bin", contentType: "application/octet-stream", limits: nil, into: directory)
 
-        session.post("too big", in: "general", attachments: [attachment])
+        try session.post("too big", in: "general", attachments: [attachment])
         try await waitFor("not sent", timeout: .seconds(20)) { session.outbox.count == 2 }
         XCTAssertNotNil(session.outbox.first?.sentID, "the message itself went")
         let item = try XCTUnwrap(session.outbox.last)

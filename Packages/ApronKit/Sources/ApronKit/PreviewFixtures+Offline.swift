@@ -19,7 +19,7 @@ extension PreviewFixtures {
         }
         try? await home.setMute("random", .untilChanged)
         _ = try? await home.createRoom(title: "trips", description: "Where we go next")
-        home.post("Back in an hour, the tunnel has no signal.", in: busyRoomID)
+        try? home.post("Back in an hour, the tunnel has no signal.", in: busyRoomID)
         return store
     }
 }

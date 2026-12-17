@@ -25,7 +25,16 @@ final class OfflineQueueTests: ScriptedSessionCase {
 
     override func tearDown() async throws {
         await session.stop()
+        lockOutbox(false)
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Makes the outbox's directory read-only, so no file in it can be written or removed, as on
+    /// a device that refuses the write.
+    private func lockOutbox(_ locked: Bool = true) {
+        let folder = outboxURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: locked ? 0o500 : 0o700], ofItemAtPath: folder.path)
     }
 
     private func makeQueueSession(requestTimeout: Duration = Connection.defaultRequestTimeout) {
@@ -88,7 +97,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await goAway()
         XCTAssertEqual(MessageMenu(mine, in: session).editable, true, "Edit and Delete are offered while away")
 
-        session.post("later", in: "general")
+        try session.post("later", in: "general")
         try await session.toggleReaction("🎉", on: LogID("200")!)
         try await session.edit(MessageEdit(mine), text: "mine, edited", mentions: [])
         try await session.setMute("random", .untilChanged)
@@ -209,7 +218,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await goAway()
         let mine = try XCTUnwrap(session.store.message(LogID("201")!))
         let theirs = try XCTUnwrap(session.store.message(LogID("200")!))
-        session.post("kept", in: "general", replyTo: LogID("200"), mentions: ["bo"])
+        try session.post("kept", in: "general", replyTo: LogID("200"), mentions: ["bo"])
         try await session.toggleReaction("🎉", on: LogID("200")!)
         try await session.setPause(.untilChanged)
         try await session.edit(MessageEdit(mine), text: "mine, *edited*", mentions: ["bo"])
@@ -268,7 +277,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
 
     func testTheSameWordsFromAnotherDeviceNeverStandInForTheResult() async throws {
         let before = await socket.sentLog.count
-        session.post("on my way", in: "general")
+        try session.post("on my way", in: "general")
         let frame = await frames(after: before, on: socket, expecting: 1)[0]
         XCTAssertEqual(frame["method"], "message")
         await socket.deliver(message("500", from: "ada", "on my way"))
@@ -295,8 +304,8 @@ final class OfflineQueueTests: ScriptedSessionCase {
         func posts() async -> [JSONValue] {
             await quiet.sentLog.map { try! JSONValue(parsing: $0) }.filter { $0["method"] == "message" }
         }
-        session.post("unanswered", in: "general")
-        session.post("behind it", in: "general")
+        try session.post("unanswered", in: "general")
+        try session.post("behind it", in: "general")
 
         await eventually("the second message goes") { await posts().count == ServerSession.unansweredTries + 1 }
         let sends = await posts()
@@ -315,6 +324,50 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(retried, first, "it may have gone through, so Retry asks as the same request")
         await quiet.deliver(["id": first["id"]!, "result": ["message_id": "301"]])
         await eventually("sent") { session.outbox.allSatisfy { $0.sentID != nil } }
+    }
+
+    func testAMessageTheDeviceCannotKeepIsNotQueuedAndItsDraftComesBack() async throws {
+        await goAway()
+        try await session.setPause(.untilChanged)
+        lockOutbox()
+        let draft = ComposerDraft(field: DraftField(text: "not kept"))
+        do {
+            _ = try await session.submit(draft, in: "general")
+            XCTFail("a message the device could not keep is not taken")
+        } catch let failure as CommandFailure {
+            XCTAssertEqual(failure.draft, draft, "the composer gets its draft back")
+        }
+        XCTAssertEqual(session.outbox.map(\.kind), [.mute(nil, .untilChanged)], "only what was kept waits")
+        XCTAssertEqual(session.outbox.map { session.words(for: $0) }, ["Pauses once reconnected"], "what waits is still kept")
+    }
+
+    func testAnActionDoneWhoseFileCannotBeDeletedDoesNotComeBackAtTheNextLaunch() async throws {
+        await goAway()
+        try await session.setPause(.untilChanged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outboxURL.path))
+        lockOutbox()
+        let next = try await comeBack()
+        let pause = await frames(after: 2, on: next, expecting: 1)[0]
+        await answer(pause, on: next)
+        await eventually("done") { session.outbox.isEmpty }
+        await session.stop()
+
+        makeQueueSession()
+        XCTAssertEqual(session.outbox, [], "what went is not sent again")
+    }
+
+    func testAChangeTheDeviceCannotKeepSaysSoOnTheAction() async throws {
+        await goAway()
+        try await session.setPause(.untilChanged)
+        lockOutbox()
+        let next = try await comeBack()
+        let pause = await frames(after: 2, on: next, expecting: 1)[0]
+        await next.deliver(["id": pause["id"]!, "error": ["code": -32001, "message": "Not now"]])
+        await eventually("refused") { session.outbox.first?.isFailed == true }
+        XCTAssertEqual(session.words(for: session.outbox[0]), "Not changed. Not now Not saved on this device.")
+        lockOutbox(false)
+        session.discard(session.outbox[0].id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outboxURL.path), "saved again at the next change")
     }
 
     func testAnActionThatWentOnceGoesAgainUnchangedAfterADrop() async throws {

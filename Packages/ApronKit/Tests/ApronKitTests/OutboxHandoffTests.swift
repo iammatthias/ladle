@@ -46,7 +46,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
     }
 
     func testTheEchoBeforeTheResultTakesThePendingRowsPlaceAndKeepsItsID() async throws {
-        session.post("hello", in: "general")
+        try session.post("hello", in: "general")
         _ = await sent(socket, count: 3)
         XCTAssertEqual(rows(), ["pending-q-c3 hello (sending)"])
 
@@ -66,7 +66,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
     }
 
     func testTheResultBeforeTheEchoKeepsTheRowUntilTheSnapshotArrives() async throws {
-        session.post("hello", in: "general")
+        try session.post("hello", in: "general")
         _ = await sent(socket, count: 3)
         await socket.deliver(["id": "q-c3", "result": ["message_id": "400"]])
         await eventually("result applied") { session.outbox.first?.state == .sent(LogID("400")!) }
@@ -81,7 +81,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
     }
 
     func testAnEchoThatIsNotTheMessageInFlightStaysItsOwnRowUntilTheResultSaysWhichIs() async throws {
-        session.post("hello", in: "general")
+        try session.post("hello", in: "general")
         _ = await sent(socket, count: 3)
         await socket.deliver(echo("400", "other words"))
         await installed("400")
@@ -105,7 +105,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
     }
 
     func testARefusedMessageStaysNotSentThenRetriesAsANewRequestUnderTheSameRow() async throws {
-        session.post("hello", in: "general")
+        try session.post("hello", in: "general")
         _ = await sent(socket, count: 3)
         await socket.deliver(["id": "q-c3", "error": ["code": -32003, "message": "Too large"]])
         await eventually("failed") { session.outbox.first?.state == .failed("Too long for this server.") }
@@ -125,7 +125,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
     func testTheQueuedRowReadsAsTheMessageWillAndLendsItsFileToThePendingUpload() async throws {
         let photo = Attachment(fileURL: URL(filePath: "/tmp/photo.jpg"), title: "photo.jpg", contentType: "image/jpeg", byteCount: 10,
                                pixelWidth: 1200, pixelHeight: 800)
-        session.post("look @Bob", in: "general", replyTo: LogID("100"), mentions: ["bob"], attachments: [photo])
+        try session.post("look @Bob", in: "general", replyTo: LogID("100"), mentions: ["bob"], attachments: [photo])
         _ = await sent(socket, count: 3)
         let items = session.timelineItems("general", lineBefore: nil)
         guard case .message(let local, _, let pending)? = items.last else { return XCTFail("a message row") }
