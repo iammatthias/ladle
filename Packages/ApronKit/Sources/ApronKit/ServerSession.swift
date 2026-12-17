@@ -1444,7 +1444,7 @@ public final class ServerSession {
     /// outbox, since the server drops the embed from the message (§4.8.3).
     @discardableResult
     public func send(_ text: String, in roomID: String, replyTo: LogID? = nil, mentions: [String] = [], links: [Embed] = [],
-                     attachments: [Attachment] = [], id: String? = nil) async throws -> LogID? {
+                     attachments: [Attachment] = [], id: String? = nil, sharesText: Bool = false) async throws -> LogID? {
         let draft = Draft(text: text, commands: server?.has("command") == true)
         if !draft.isCommand, !joinedRoomIDs.contains(roomID), server?.has("rooms") == true, connection != nil, status == .signedIn {
             try await join(roomID)
@@ -1456,6 +1456,7 @@ public final class ServerSession {
         if !embeds.isEmpty { body["embeds"] = .array(embeds) }
         var params: [String: JSONValue] = ["room_id": .string(roomID), "body": .object(body)]
         if let replyTo { params["reply_to"] = ["message_id": replyTo.json] }
+        if sharesText, !draft.isCommand, server?.has("ext:editors") == true { params["ext"] = Editors.sharedText }
         let result = try await request(draft.isCommand ? "command" : "message", .object(params), id: id)
         startWrites(for: attachments, listedIn: result, roomID: roomID)
         return draft.isCommand ? nil : LogID(result["message_id"])
@@ -1644,7 +1645,14 @@ public final class ServerSession {
     /// Saves an edit: the new text and who it mentions, and the embeds and reply it keeps,
     /// sending every other client field again (§4.4). A save replaces `body.mentions`, and the
     /// server notifies only the users it adds (§3.5.5).
+    /// Someone else's message that shares its text with you (`ext:editors`) saves the text alone.
     public func edit(_ edit: MessageEdit, text: String, mentions: [String]) async throws {
+        if maySaveSharedText(edit.message) {
+            var snapshot = edit.message
+            snapshot.body = edit.message.body?.objectValue.map { body in .object(body.merging(["text": .string(text)]) { $1 }) }
+            try await save(snapshot, in: edit.message.roomID, textOnly: true)
+            return
+        }
         try await save(edit.saved(text: text, mentions: mentions), in: edit.message.roomID)
     }
 
@@ -1656,13 +1664,17 @@ public final class ServerSession {
     }
 
     /// Sends a save that keeps the message in its room, showing it at once (`pendingEdits`) and
-    /// taking it back if the server refuses it or the connection drops first.
-    func save(_ snapshot: MessageSnapshot, in roomID: String) async throws {
+    /// taking it back if the server refuses it or the connection drops first. `textOnly` sends
+    /// `body.text` alone, an editor's save of someone else's shared text (`ext:editors`).
+    func save(_ snapshot: MessageSnapshot, in roomID: String, textOnly: Bool = false) async throws {
         try require("edit")
         let stored = store.message(snapshot.messageID)
         if let stored { pendingEdits[snapshot.messageID] = PendingEdit(base: stored.logID, shown: snapshot) }
+        let params: [String: JSONValue] = textOnly
+            ? ["message_id": snapshot.messageID.json, "room_id": .string(roomID), "body": ["text": snapshot.body?["text"] ?? ""]]
+            : saveParams(snapshot, in: roomID)
         do {
-            _ = try await request("message", .object(saveParams(snapshot, in: roomID)))
+            _ = try await request("message", .object(params))
         } catch {
             if pendingEdits[snapshot.messageID]?.shown == snapshot { pendingEdits[snapshot.messageID] = nil }
             throw error

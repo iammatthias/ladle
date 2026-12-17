@@ -10,6 +10,9 @@ public struct MessageRowModel {
     public let roles: [String]
     /// The message lists you in `body.mentions` and someone else sent it.
     public let mentionsYou: Bool
+    /// Who saved this snapshot, when someone it mentions did (`ServerSession.editedBy`): its
+    /// `user_id`, for the row to name.
+    public let editedBy: String?
     /// The body as `MessageText` renders it, in blocks, mentions marked with `MentionKey`.
     public let blocks: [MessageBlock]
     public let cards: [PlaceCard]
@@ -65,6 +68,7 @@ public struct MessageRowModel {
         name = session.displayName(for: message.from)
         roles = session.roles(of: message.from)
         mentionsYou = session.mentionsYou(message)
+        editedBy = message.isTombstone ? nil : session.editedBy(message)
         let names = Dictionary(message.mentionIDs.map { id in
             (id, session.users.user(id).flatMap(UserObject.init).map(session.displayName(for:)) ?? id)
         }, uniquingKeysWith: { first, _ in first })

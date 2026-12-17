@@ -2114,6 +2114,63 @@ final class ServerSessionTests: XCTestCase {
         XCTAssertFalse(session.mayCheckTasks(try XCTUnwrap(session.store.message(LogID("201")!))), "a plain body has no checks")
     }
 
+    func testAMessageSharingItsTextWithYouIsTickedBySavingItsTextAlone() async throws {
+        let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms", "ext:editors"])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "200", "log_id": "200", "room_id": "general", "from": ["user_id": "bob", "name": "Bob"],
+            "body": ["text": "Lunch, @mia:\n- [ ] soup", "format": "markdown", "mentions": ["mia"]],
+            "ext": ["editors": ["body.text": "mentioned"]], "reply_to": ["message_id": "150"],
+        ]])
+        await eventually("message installed") { session.store.message(LogID("200")!) != nil }
+        let shared = try XCTUnwrap(session.store.message(LogID("200")!))
+        XCTAssertTrue(session.maySaveSharedText(shared))
+        XCTAssertTrue(session.mayCheckTasks(shared))
+        let tick = Task { try await session.toggleTask(in: shared, line: 1, done: true) }
+        let sent = await frame(socket, 2)
+        XCTAssertEqual(sent, #"{"id":"c3","method":"message","params":{"body":{"text":"Lunch, @mia:\n- [x] soup"},"message_id":"200","room_id":"general"}}"#,
+                       "the text alone: the server keeps every other field")
+        XCTAssertEqual(session.timeline("general").last?.body?["text"]?.stringValue, "Lunch, @mia:\n- [x] soup", "shown at once")
+        await socket.deliver(["id": "c3", "result": [:]])
+        _ = try await tick.value
+        let edit = Task { try await session.edit(MessageEdit(shared), text: "Lunch, @mia:\n- [ ] soup\n- [ ] salad", mentions: []) }
+        let edited = await frame(socket, 3)
+        XCTAssertEqual(edited, #"{"id":"c4","method":"message","params":{"body":{"text":"Lunch, @mia:\n- [ ] soup\n- [ ] salad"},"message_id":"200","room_id":"general"}}"#,
+                       "an edit of shared text saves the text alone too")
+        await socket.deliver(["id": "c4", "result": [:]])
+        try await edit.value
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "200", "log_id": "210", "room_id": "general", "from": ["user_id": "bob", "name": "Bob"],
+            "body": ["text": "Lunch, @mia:\n- [x] soup", "format": "markdown", "mentions": ["mia"]],
+            "ext": ["editors": ["body.text": "mentioned", "edited_by": "mia"]],
+        ]])
+        await eventually("edit installed") { session.store.message(LogID("200")!)?.logID == LogID("210") }
+        let saved = try XCTUnwrap(session.store.message(LogID("200")!))
+        XCTAssertEqual(MessageRowModel(saved, in: session).editedBy, "mia")
+    }
+
+    func testWithoutEditorsOnlyTheSenderSavesAndEditedByDoesNotShow() async throws {
+        let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms"])
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "200", "log_id": "210", "room_id": "general", "from": ["user_id": "bob"],
+            "body": ["text": "- [ ] soup @mia", "format": "markdown", "mentions": ["mia"]],
+            "ext": ["editors": ["body.text": "mentioned", "edited_by": "carol"]],
+        ]])
+        await eventually("message installed") { session.store.message(LogID("200")!) != nil }
+        let message = try XCTUnwrap(session.store.message(LogID("200")!))
+        XCTAssertFalse(session.maySaveSharedText(message))
+        XCTAssertFalse(session.mayCheckTasks(message))
+        XCTAssertNil(MessageRowModel(message, in: session).editedBy, "only a server with ext:editors says who saved it")
+    }
+
+    func testANewMessageSharesItsTextWithWhoItMentionsWhereTheServerHasEditors() async throws {
+        let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms", "ext:editors"])
+        let send = Task { try await session.send("- [ ] soup @bob", in: "general", mentions: ["bob"], sharesText: true) }
+        let sent = await frame(socket, 2)
+        XCTAssertEqual(sent, #"{"id":"c3","method":"message","params":{"body":{"format":"markdown","mentions":["bob"],"text":"- [ ] soup @bob"},"ext":{"editors":{"body.text":"mentioned"}},"room_id":"general"}}"#)
+        await socket.deliver(["id": "c3", "result": ["message_id": "300"]])
+        _ = try await send.value
+    }
+
     func testEditWritesNoExtToAServerWithoutIt() async throws {
         let socket = try await signInWithRooms(["user_id": "mia"], capabilities: ["history", "edit", "rooms"])
         await socket.deliver(["method": "message", "params": [

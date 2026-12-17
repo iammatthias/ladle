@@ -145,7 +145,12 @@ struct MessageRow: View {
             }
             HStack(spacing: Tokens.Space.s2) {
                 Text(message.date, format: .dateTime.hour().minute())
-                if message.isEdited { Text("edited") }
+                if let by = row.editedBy, let user = UserObject(["user_id": .string(by)]) {
+                    // Who else saved its text (`ext:editors`), so it doesn't read as the sender's words.
+                    Text("edited by \(TextDirection.isolated(session.displayName(for: user)))")
+                } else if message.isEdited {
+                    Text("edited")
+                }
             }
             .apText(.sm)
             .monospacedDigit()

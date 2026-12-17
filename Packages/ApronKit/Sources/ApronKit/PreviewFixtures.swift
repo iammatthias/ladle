@@ -114,7 +114,7 @@ public enum PreviewFixtures {
     private static let greeting: JSONValue = [
         "apron": 10, "auth": ["token", "guest"], "agent": "aprond/0.10",
         "capabilities": ["history", "edit", "rooms", "reactions", "status", "activity", "command", "embed:upload", "embed:terminal", "embed:append",
-                         "ext", "ext:emoji", "ext:limits", "ext:settings"],
+                         "ext", "ext:emoji", "ext:limits", "ext:settings", "ext:editors"],
         "status": ["dnd", "invisible"],
         "ext": ["emoji": ["catalog_url": "https://home.example/emoji/catalog.json"], "settings": ["private_rooms": 5, "read_receipts": "private"]],
     ]
@@ -194,13 +194,14 @@ public enum PreviewFixtures {
         var mentions: [String] = []
         var embeds: [JSONValue] = []
         var prevRoom: String?
+        var ext: JSONValue?
     }
 
     private static func line(_ minute: Int, _ from: String, _ text: String, reply: Int? = nil, editedAt: Int? = nil,
                              deleted: Bool = false, reactions: [String: [String]] = [:], mentions: [String] = [],
-                             embeds: [JSONValue] = [], movedFrom: String? = nil) -> Line {
+                             embeds: [JSONValue] = [], movedFrom: String? = nil, ext: JSONValue? = nil) -> Line {
         Line(minute: minute, from: from, text: text, reply: reply, editedAt: editedAt, deleted: deleted, reactions: reactions,
-             mentions: mentions, embeds: embeds, prevRoom: movedFrom)
+             mentions: mentions, embeds: embeds, prevRoom: movedFrom, ext: ext)
     }
 
     /// A membership record at `second` seconds past the start, as history replays one (§4.2.2).
@@ -233,6 +234,7 @@ public enum PreviewFixtures {
                 snapshot["body"] = .object(body)
             }
             if let prevRoom = line.prevRoom { snapshot["prev_room_id"] = .string(prevRoom) }
+            if let ext = line.ext { snapshot["ext"] = ext }
             if let reply = line.reply { snapshot["reply_to"] = ["message_id": .string(message(reply))] }
             messages.append(.object(snapshot))
             var byUser: [String: [String]] = [:]
@@ -327,7 +329,8 @@ public enum PreviewFixtures {
     """
 
     /// A task list as people post them: ticked and not, nested, a mention in an item, and a long
-    /// item that wraps under its first line.
+    /// item that wraps under its first line. Its text is shared with Ada, who ticked one
+    /// (`ext:editors`).
     private static let everyTask = """
     Before the cut, @Ada:
     - [x] Bump the version
@@ -614,7 +617,8 @@ public enum PreviewFixtures {
                 line(-401, "ada", everyInline, mentions: ["sam"]),
                 line(-400, "ada", everyBlock),
                 line(-399, "bram", everyLanguage),
-                line(-398, "sam", everyTask, mentions: ["ada"]),
+                line(-398, "sam", everyTask, editedAt: -397, mentions: ["ada"],
+                     ext: ["editors": ["body.text": "mentioned", "edited_by": "ada"]]),
             ]),
             "remote": history("remote", [
                 line(-410, "bram", "The walkthrough, hosted elsewhere.",
