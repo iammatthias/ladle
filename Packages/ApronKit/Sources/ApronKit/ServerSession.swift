@@ -1430,10 +1430,10 @@ public final class ServerSession {
     public func send(_ text: String, in roomID: String, replyTo: LogID? = nil, mentions: [String] = [], links: [Embed] = [],
                      attachments: [Attachment] = [], id: String? = nil, sharesText: Bool = false) async throws -> LogID? {
         let draft = Draft(text: text, commands: server?.has("command") == true)
-        if !draft.isCommand, !joinedRoomIDs.contains(roomID), server?.has("rooms") == true, connection != nil, status == .signedIn {
-            try await join(roomID)
+        if !draft.isCommand {
+            try await joinFirst(roomID)
+            sentMessage(in: roomID)
         }
-        if !draft.isCommand { sentMessage(in: roomID) }
         var body: [String: JSONValue] = ["text": .string(draft.text), "format": "markdown"]
         if !mentions.isEmpty { body["mentions"] = .array(mentions.map(JSONValue.string)) }
         let embeds = links.map(\.json) + attachments.map(Self.uploadEmbed)
@@ -1731,14 +1731,23 @@ public final class ServerSession {
     }
 
     /// Adds the entry to this user's set on the message, or removes it when present, comparing
-    /// entries without U+FE0F (§4.7).
+    /// entries without U+FE0F (§4.7). In a room this user only reads, joins it first: the server
+    /// keeps the reaction either way but sends it back only to members (apron-web #378).
     public func toggleReaction(_ emoji: String, on messageID: LogID) async throws {
         try require("reactions")
         guard let you else { throw Failure.notSignedIn }
         var mine = (store.reactions(on: messageID) ?? []).filter { $0.userIDs.contains(you.userID) }.map(\.emoji)
         let key = ReactionEntry.key(emoji)
         if let index = mine.firstIndex(where: { ReactionEntry.key($0) == key }) { mine.remove(at: index) } else { mine.append(emoji) }
+        if let roomID = store.message(messageID)?.roomID { try await joinFirst(roomID) }
         _ = try await request("reactions", ["message_id": messageID.json, "emojis": .array(mine.map(JSONValue.string))])
+    }
+
+    /// Joins `roomID` before writing there when this user has not: writing needs no membership
+    /// (§4.2.2), but only members get the broadcast back.
+    private func joinFirst(_ roomID: String) async throws {
+        guard !joinedRoomIDs.contains(roomID), server?.has("rooms") == true, connection != nil, status == .signedIn else { return }
+        try await join(roomID)
     }
 
     public func join(_ roomID: String) async throws {

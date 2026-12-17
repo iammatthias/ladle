@@ -1943,6 +1943,32 @@ final class ServerSessionTests: XCTestCase {
 
     // MARK: Operations
 
+    /// apron-web #378: the server keeps a reaction from a non-member but sends it back only to
+    /// members, so a reaction in a room read without joining would vanish.
+    func testAReactionInARoomYouOnlyReadJoinsItFirst() async throws {
+        session.start()
+        let socket = await transport(0)
+        try await signInAsGuest(on: socket)
+        await socket.deliver(["method": "message", "params": message("300", "hi", room: "other")])
+        await socket.deliver(["method": "message", "params": message("101", "hi")])
+        await eventually("messages installed") { session.store.message(LogID("101")!) != nil && session.store.message(LogID("300")!) != nil }
+
+        let reacting = Task { try await session.toggleReaction("👍", on: LogID("300")!) }
+        let join = await frame(socket, 2)
+        XCTAssertEqual(join, #"{"id":"c3","method":"room_join","params":{"room_id":"other"}}"#)
+        await socket.deliver(["id": "c3", "result": [:]])
+        let reaction = await frame(socket, 3)
+        XCTAssertEqual(reaction, #"{"id":"c4","method":"reactions","params":{"emojis":["👍"],"message_id":"300"}}"#)
+        await socket.deliver(["id": "c4", "result": [:]])
+        try await reacting.value
+
+        let joined = Task { try await session.toggleReaction("👍", on: LogID("101")!) }
+        let plain = await frame(socket, 4)
+        XCTAssertEqual(plain, #"{"id":"c5","method":"reactions","params":{"emojis":["👍"],"message_id":"101"}}"#, "a joined room: no join")
+        await socket.deliver(["id": "c5", "result": [:]])
+        try await joined.value
+    }
+
     func testOperationsSendTheirFramesAndResendClientFieldsOnEdit() async throws {
         session.start()
         let socket = await transport(0)
