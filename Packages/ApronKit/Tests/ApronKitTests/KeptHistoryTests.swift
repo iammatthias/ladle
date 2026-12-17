@@ -409,16 +409,18 @@ final class KeptHistorySessionTests: XCTestCase {
             methods.append(method)
             let result: JSONValue = switch method {
             case "auth": ["you": ["user_id": "ada", "name": "Ada"]]
-            case "room_list" where request["params"]?["filter"] == "joined": ["joined": [["room_id": "general", "log_id": "900", "latest_log_id": "1060"]]]
+            case "room_list" where request["params"]?["filter"] == "joined": ["joined": [["room_id": "general", "log_id": "900", "latest_log_id": "1061"]]]
             case "room_list": ["not_joined": []]
-            case "history": ["messages": [], "more": false, "latest_log_id": "1060", "history_log_id": "950"]
+            case "history": ["messages": [message(1061)], "first_log_id": "1061", "last_log_id": "1061", "more": false,
+                             "latest_log_id": "1061", "history_log_id": "950"]
             case "message": ["message_id": "1070"]
             default: [:]
             }
             if method == "reactions" { XCTAssertEqual(request["params"]?["emojis"], ["👍"]) }
             await socket.deliver(["id": request["id"]!, "result": result])
         }
-        XCTAssertEqual(methods.filter { $0 == "reactions" || $0 == "message" }, ["reactions", "message"], "in the order you did them")
+        XCTAssertEqual(methods.filter { ["history", "reactions", "message"].contains($0) }, ["history", "reactions", "message"],
+                       "after the catch-up, in the order you did them")
         await eventually("sent") { second.queueSent == 2 }
         XCTAssertEqual(second.paneLoadingInput("general").sent, 2, "Back online counts what went though nothing was signed in this launch")
     }

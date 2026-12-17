@@ -46,17 +46,17 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await eventually("away") { session.queuesWhileAway }
     }
 
-    /// Reconnects on a new socket and signs back in, `meanwhile` arriving before the sign-in's
-    /// result, as a catch-up brings what changed before the outbox goes.
+    /// Reconnects on a new socket and signs back in, `meanwhile` arriving between the auth result
+    /// and the room list's, as notifications do once the server has signed you in.
     private func comeBack(meanwhile: [JSONValue] = []) async throws -> FakeTransport {
         let joined: JSONValue = [["room_id": "general", "log_id": "100", "title": "General"]]
         let next = queueTransport(capabilities: capabilities)
         clock.release()
         let opening = await sent(next, count: 2)
-        for frame in meanwhile { await next.deliver(frame) }
         let auth = try JSONValue(parsing: opening[0])["id"]!.stringValue!
         let list = try JSONValue(parsing: opening[1])["id"]!.stringValue!
         await next.deliver(["id": .string(auth), "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        for frame in meanwhile { await next.deliver(frame) }
         await next.deliver(["id": .string(list), "result": ["joined": joined]])
         await eventually("signed in again") { session.status == .signedIn }
         return next
@@ -170,6 +170,10 @@ final class OfflineQueueTests: ScriptedSessionCase {
         try await session.join("lobby")
         try await session.leave("random")
         try await session.setMute("general", .at(now.addingTimeInterval(3600.25)))
+        try await session.toggleReaction("👀", on: LogID("201")!)
+        _ = try await session.createRoom(title: "Plans", description: "Next week")
+        _ = try await session.createRoom(title: "Deploy", parentRoomID: "general")
+        session.outbox[2].requestID = "q-retried"  // as Retry leaves a refused action
         let queued = session.outbox
         await session.stop()
 
@@ -177,8 +181,10 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(session.outbox, queued, "read back from the file as it was")
         let json = try JSONValue(parsing: Data(contentsOf: directory.appending(path: "Outbox/00000000-0000-0000-0000-000000000009.json")))
         XCTAssertEqual(json["actions"]?.arrayValue?.compactMap { $0["kind"]?.stringValue },
-                       ["message", "mute", "edit", "delete", "join", "leave", "mute"], "the delete took the reaction set waiting on its message")
+                       ["message", "mute", "edit", "delete", "join", "leave", "mute", "reactions", "create_room", "create_room"],
+                       "the delete took the reaction set waiting on its message")
         XCTAssertNil(json["actions"]?.arrayValue?.first?["token"], "no secret in it")
+        XCTAssertEqual(session.outbox[2].requestID, "q-retried", "a retried action keeps its new request id")
 
         let next = queueTransport(capabilities: capabilities)
         session.start()
