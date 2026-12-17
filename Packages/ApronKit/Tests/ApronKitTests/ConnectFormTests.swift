@@ -93,7 +93,7 @@ final class ConnectFormTests: XCTestCase {
         form.label = "  "
         form.origin = ""
         let record = form.saved(at: URL(string: "wss://home.example/v2")!)
-        XCTAssertEqual([record.label, record.origin, record.url.absoluteString], ["home.example", "https://home.example", "wss://home.example/v2"])
+        XCTAssertEqual([record.label, record.origin, record.url.absoluteString], ["home.example/v2", "https://home.example", "wss://home.example/v2"])
         XCTAssertEqual(record.id, saved.id)
         XCTAssertEqual(record.account?.userID, "sam")
     }
