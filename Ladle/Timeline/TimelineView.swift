@@ -18,6 +18,8 @@ struct TimelineView: View {
     let drafts: Drafts
     /// The descriptions put away with their ×.
     let hidden: HiddenDescriptions
+    /// Unsaved edits of rooms' titles and descriptions.
+    let roomEdits: RoomEditDrafts
     /// Copy Link copied: "Link copied" under the title for two seconds.
     @State private var copied = false
     @State private var descriptionOpen = false
@@ -103,14 +105,16 @@ struct TimelineView: View {
 
     init(session: ServerSession, roomID: String, reminders: Reminders, hidden: HiddenDescriptions, drafts: Drafts,
          place: Binding<ApronLink?> = .constant(nil), showingMembers: Bool = false, picking: MessageSelection? = nil,
-         editing: ComposerDraft? = nil) {
+         editing: ComposerDraft? = nil, roomEdits: RoomEditDrafts = RoomEditDrafts()) {
         self.session = session
+        self.roomEdits = roomEdits
         self.roomID = roomID
         self.drafts = drafts
         self.hidden = hidden
         _place = place
         _picking = State(initialValue: picking)
-        _editing = State(initialValue: editing)
+        // An edit left open here waits with the room (#368) and comes back with it.
+        _editing = State(initialValue: editing ?? drafts.edits[DraftKey(server: session.record.id, roomID: roomID)])
         _reminding = State(initialValue: MessageReminders(session: session, reminders: reminders))
         _showingMembers = State(initialValue: showingMembers)
     }
@@ -432,8 +436,11 @@ struct TimelineView: View {
             }
         }
         .sheet(isPresented: $editingRoom) {
+            let begun = roomEdits.begin(draftKey, title: session.editableTitle(of: roomID), description: session.roomDescription(roomID) ?? "")
             RoomFormSheet(kind: session.store.room(roomID)?.parentRoomID == nil ? .room : .thread, mode: .edit,
-                          title: session.editableTitle(of: roomID), description: session.roomDescription(roomID) ?? "") { title, description in
+                          drafting: RoomEditDrafting(begun: begun, keep: { roomEdits.keep(draftKey, $0) }, discard: { roomEdits.discard(draftKey) },
+                                                     replacesOthers: { $0.replacesOthers(title: session.editableTitle(of: roomID), description: session.roomDescription(roomID) ?? "") }),
+                          title: begun.title, description: begun.description) { title, description in
                 // Unchanged, it only closes, as the web's editor.
                 guard title != session.editableTitle(of: roomID).trimmingCharacters(in: .whitespacesAndNewlines)
                     || description != (session.roomDescription(roomID) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) else { return }
@@ -471,6 +478,7 @@ struct TimelineView: View {
         }
         // Each change to the live draft goes out as it is made: typing, a mention, an emoji, a paste.
         .onChange(of: drafts[draftKey].field) { _, field in session.typedLive(field, in: roomID) }
+        .onChange(of: editing) { _, edit in drafts.edits[draftKey] = edit }
         .onDisappear {
             visible = false
             // The media viewer covers the room without leaving it: its live message goes on.

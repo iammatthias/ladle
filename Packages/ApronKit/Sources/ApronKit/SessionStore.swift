@@ -25,6 +25,8 @@ public final class SessionStore {
     public let drafts: Drafts
     /// The room and thread descriptions put away with their ×, kept beside `servers.json`.
     public let hiddenDescriptions: HiddenDescriptions
+    /// Unsaved edits of rooms' and threads' titles and descriptions, kept beside `servers.json`.
+    public let roomEdits: RoomEditDrafts
     /// The private rooms someone else added you to whose banner still shows, kept beside `servers.json`.
     public let addedRooms: AddedRooms
     /// The email and external proposals this device made, by `state`, kept beside `servers.json`.
@@ -63,6 +65,7 @@ public final class SessionStore {
         linkPreviews = DraftLinkPreviews(fetch: environment.fetchLinkSite, now: environment.now)
         appearance = AppearanceSettings(directory: serverStore?.directory)
         hiddenDescriptions = HiddenDescriptions(directory: serverStore?.directory)
+        roomEdits = RoomEditDrafts(directory: serverStore?.directory)
         addedRooms = AddedRooms(directory: serverStore?.directory)
         proposals = Proposals(directory: serverStore?.directory)
         roomArrangement = RoomArrangement(directory: serverStore?.directory)
@@ -168,6 +171,7 @@ public final class SessionStore {
         reminders.removeAll(server: id)
         drafts.removeAll(server: id)
         hiddenDescriptions.removeAll(server: id)
+        roomEdits.removeAll(server: id)
         addedRooms.removeAll(server: id)
         proposals.removeAll(server: id)
         roomArrangement.removeAll(server: id)

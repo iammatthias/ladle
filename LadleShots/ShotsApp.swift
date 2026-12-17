@@ -37,7 +37,7 @@ enum Screen: String, CaseIterable {
     case roomsUnseenReactions = "rooms-unseen-reactions", unseenReactionJump = "unseen-reaction-jump"
     case select, selectLog = "select-log"
     case archiveAsk = "archive-ask", archiveRooms = "archive-rooms", archiveTimeline = "archive-timeline"
-    case threadRenamed = "thread-renamed", startThread = "start-thread", roomsInactive = "rooms-inactive", editRoom = "edit-room", descriptionPutAway = "description-put-away", descriptionLong = "description-long"
+    case threadRenamed = "thread-renamed", startThread = "start-thread", roomsInactive = "rooms-inactive", editRoom = "edit-room", descriptionPutAway = "description-put-away", descriptionLong = "description-long", descriptionPreview = "description-preview"
     case directMessage = "direct-message", addedBanner = "added-banner", newPrivate = "new-private", newPrivateGroup = "new-private-group"
     case newRoomPrivate = "new-room-private", privateFull = "private-full", roomsPrivate = "rooms-private"
     case addMembers = "add-members", membersPrivate = "members-private"
@@ -366,12 +366,16 @@ enum Renderer {
                 TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: kept(home, PreviewFixtures.mediaRoomID, ComposerDraft(field: DraftField(text: "Both sides of mine"), files: staged.suffix(2) + staged.prefix(2))))
             }
             .environment(\.shotPins, ShotPins(renaming: "receipt-flea-market.pdf")))
+        case .descriptionPreview:
+            // A description five and a half lines cut, folded and opened, and a short one: Read all only on the cut one.
+            AnyView(DescriptionPreviewShot(session: home))
         case .editEmbeds:
             // Sam's two photos, a reply, being edited: the first renamed.
             AnyView(NavigationStack {
                 TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts(),
                              editing: editedUploads(home))
-            })
+            }
+            .environment(\.shotPins, ShotPins(scrollTo: PreviewFixtures.editedUploadsID.text)))
         case .media:
             AnyView(NavigationStack { TimelineView(session: home, roomID: PreviewFixtures.mediaRoomID, reminders: store.reminders, hidden: store.hiddenDescriptions, drafts: Drafts()) })
         case .links:
@@ -1221,4 +1225,28 @@ private func shotFile(_ name: String, _ text: String) -> URL {
     let url = URL.temporaryDirectory.appending(path: name)
     try? Data(text.utf8).write(to: url)
     return url
+}
+
+/// The pinned description's three cases (#246, #319), stacked: cut and folded, cut and opened, short.
+private struct DescriptionPreviewShot: View {
+    let session: ServerSession
+    @State private var folded = false
+    @State private var opened = true
+    @State private var short = false
+    private let long = "Ship Friday, then freeze. Release notes go in the Docs thread, one line per change, newest first. "
+        + "Screenshots for the App Store come from the shots target, both themes. Questions about the icon go to Eun-ji, "
+        + "and anything about the server's limits to Ada before Thursday.\n\n"
+        + "The beta goes to the kitchen first, then the garden. Crash reports land in #ops; triage them by Monday, "
+        + "oldest first, and close what the release fixed."
+
+    var body: some View {
+        VStack(spacing: Tokens.Space.s4) {
+            PinnedDescription(text: long, thread: false, session: session, open: $folded, edit: {}, dismiss: {})
+            PinnedDescription(text: long, thread: false, session: session, open: $opened, edit: {}, dismiss: {})
+            PinnedDescription(text: "Pots, pans and plates", thread: false, session: session, open: $short, dismiss: {})
+            Spacer()
+        }
+        .padding(Tokens.Space.s4)
+        .background(Palette.timeline)
+    }
 }

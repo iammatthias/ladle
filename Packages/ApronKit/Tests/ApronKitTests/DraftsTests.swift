@@ -79,14 +79,19 @@ final class DraftsTests: XCTestCase {
                        [room: "in the room", DraftKey(server: other, roomID: "general"): "on the other server"])
     }
 
-    func testAnEditIsNeverKept() async throws {
+    func testAnEditWaitsWithItsRoomForThisLaunchOnly() async throws {
         let directory = try folder()
         let fixtures = await PreviewFixtures.makeStore()
         let home = try XCTUnwrap(fixtures.session(for: PreviewFixtures.homeID))
         let key = DraftKey(server: server, roomID: "general")
-        Drafts(store: FileDraftStore(directory: directory), staging: directory)[key] =
-            ComposerDraft(field: DraftField(editing: home.timeline("general")[0], in: home))
-        XCTAssertEqual(Drafts(store: FileDraftStore(directory: directory), staging: directory).byKey, [:])
+        let edit = ComposerDraft(field: DraftField(editing: home.timeline("general")[0], in: home))
+        let drafts = Drafts(store: FileDraftStore(directory: directory), staging: directory)
+        drafts[key] = edit
+        drafts.edits[key] = edit
+        XCTAssertEqual(drafts.edits[key], edit, "going elsewhere and back finds it (#368)")
+        let relaunched = Drafts(store: FileDraftStore(directory: directory), staging: directory)
+        XCTAssertEqual(relaunched.byKey, [:])
+        XCTAssertEqual(relaunched.edits, [:])
     }
 
     func testAnOlderOrDamagedFileLoadsWhatItCan() throws {
@@ -125,9 +130,16 @@ final class DraftsTests: XCTestCase {
         let file = try staged("a.png", in: store.drafts.staging, folder: "F")
         store.drafts[DraftKey(server: record.id, roomID: "general")] = ComposerDraft(field: DraftField(text: "bye"), files: [file])
         store.drafts[DraftKey(server: other, roomID: "general")].field.text = "stays"
+        store.drafts.edits[DraftKey(server: record.id, roomID: "general")] = ComposerDraft(field: DraftField(text: "edit"))
+        store.drafts.edits[DraftKey(server: other, roomID: "general")] = ComposerDraft(field: DraftField(text: "edit"))
+        var roomEdit = RoomEditDraft(title: "general", description: "")
+        roomEdit.description = "new"
+        store.roomEdits.keep(DraftKey(server: record.id, roomID: "general"), roomEdit)
 
         await store.remove(record.id)
         XCTAssertEqual(store.drafts.byKey.mapValues(\.field.text), [DraftKey(server: other, roomID: "general"): "stays"])
+        XCTAssertEqual(Array(store.drafts.edits.keys), [DraftKey(server: other, roomID: "general")])
+        XCTAssertNil(store.roomEdits[DraftKey(server: record.id, roomID: "general")])
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.drafts.staging.appending(path: "F").path))
         XCTAssertEqual(Drafts(store: FileDraftStore(directory: directory), staging: store.drafts.staging).byKey.count, 1)
     }

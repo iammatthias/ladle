@@ -52,8 +52,8 @@ public struct StagedFile: Identifiable, Hashable, Sendable {
 }
 
 /// What the composer holds in one room, as apron-web's `PaneDrafts` keeps it: the text and its
-/// mentions, the message it replies to, and the staged files. An edit is never kept: apron-web
-/// closes its editor when the pane changes, and the draft waits beside it.
+/// mentions, the message it replies to, and the staged files. An edit waits beside it in
+/// `Drafts.edits`, for this launch only.
 public struct ComposerDraft: Hashable, Sendable {
     public var field: DraftField
     public var files: [StagedFile]
@@ -85,6 +85,9 @@ public struct ComposerDraft: Hashable, Sendable {
 @Observable
 public final class Drafts {
     public private(set) var byKey: [DraftKey: ComposerDraft]
+    /// The message being edited in each room's composer, as apron-web #368 keeps it per pane: going
+    /// elsewhere and back finds it as it was. Only for this launch, never saved.
+    public var edits: [DraftKey: ComposerDraft] = [:]
     /// Where ready files are kept while a draft holds them.
     public let staging: URL
     @ObservationIgnored private let store: any DraftStore
@@ -123,6 +126,7 @@ public final class Drafts {
 
     /// Forgets every draft on a server, and their files, as when the server is removed.
     public func removeAll(server: UUID) {
+        edits = edits.filter { $0.key.server != server }
         let gone = byKey.filter { $0.key.server == server }
         guard !gone.isEmpty else { return }
         for (key, draft) in gone {
