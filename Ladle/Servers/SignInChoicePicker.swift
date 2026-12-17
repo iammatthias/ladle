@@ -50,9 +50,10 @@ struct SignInChoicePicker: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
-    /// Up to five choices of a short word each, as Ladle's own names are, fit one row on an
-    /// iPhone; a server's labels or external ways usually don't.
+    /// Up to five short words fit one row on an iPhone, as Ladle's own names do, but not five
+    /// that long: the demo's Passkey, Token, Ethereum, Bluesky and Guest (32 letters) cut
+    /// Ethereum short on an iPhone 17, so the row also has a budget for all its labels.
     static func fitsSegments(_ choices: [SignInChoice]) -> Bool {
-        choices.count <= 5 && choices.allSatisfy { $0.label.count <= 8 }
+        choices.count <= 5 && choices.allSatisfy { $0.label.count <= 8 } && choices.reduce(0) { $0 + $1.label.count } <= 28
     }
 }
