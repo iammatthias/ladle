@@ -2,6 +2,22 @@ import Synchronization
 import XCTest
 @testable import ApronKit
 
+/// With `LADLE_FRAME_LOG` set, every frame a client sends through `FakeTransport` is appended to
+/// that file, one per line, for `scripts/check-frames.sh` to validate against the spec's schema.
+enum FrameLog {
+    private static let file = Mutex<FileHandle?>({
+        guard let path = ProcessInfo.processInfo.environment["LADLE_FRAME_LOG"] else { return nil }
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        let handle = FileHandle(forWritingAtPath: path)
+        _ = try? handle?.seekToEnd()
+        return handle
+    }())
+
+    static func append(_ frame: String) {
+        file.withLock { $0?.write(Data((frame.replacingOccurrences(of: "\n", with: " ") + "\n").utf8)) }
+    }
+}
+
 /// An in-memory transport: the test plays the server, feeding frames in and reading frames out.
 actor FakeTransport: FrameTransport {
     private var inbox: [String] = []
@@ -30,6 +46,7 @@ actor FakeTransport: FrameTransport {
         if closed { throw FrameTransportError.closed }
         sentLog.append(text)
         sentSink.yield(text)
+        FrameLog.append(text)
     }
 
     func receive() async throws -> String {
