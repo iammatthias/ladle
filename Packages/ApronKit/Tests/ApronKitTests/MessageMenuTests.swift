@@ -23,6 +23,11 @@ final class MessageMenuTests: XCTestCase {
         XCTAssertFalse(MessageMenu(reply, in: home).startsThread, "threads don't nest")
         XCTAssertEqual(theirs.link?.absoluteString, "https://link.apron.chat/#server=wss://home.example/ws&room=general&message=\(ada.messageID.text)")
         XCTAssertEqual(theirs.text, ada.plainText)
+        var textless = ada, deleted = ada
+        textless.body = ["text": "", "embeds": [["kind": "link", "url": "https://example.com"]]]
+        deleted.deleted = true
+        XCTAssertEqual([MessageMenu(textless, in: home).text, MessageMenu(deleted, in: home).text], [nil, nil],
+                       "Copy Text only for a message with text that isn't deleted (#305)")
 
         let linking = try XCTUnwrap(home.timeline(PreviewFixtures.linkCardRoomID).last { $0.plainText.hasPrefix("Checklist") })
         let menu = MessageMenu(linking, in: home)

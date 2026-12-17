@@ -988,12 +988,14 @@ struct TimelineView: View {
             if !menu.mayWrite { Text(ReadOnlyPrompt.reason(session)) }
         }
         .disabled(!menu.mayWrite)
-        Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.string = menu.text }
-        if let text = menu.selectableText {
-            Button("Select Text", systemImage: "selection.pin.in.out") { selecting = SelectableBody(text: text) }
-        }
         if let link = menu.link {
             Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = link }
+        }
+        if let text = menu.text {
+            Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+        }
+        if let text = menu.selectableText {
+            Button("Select Text", systemImage: "selection.pin.in.out") { selecting = SelectableBody(text: text) }
         }
         if session.maySelect(message, in: roomID) {
             Button("Select", systemImage: "checkmark.circle") {

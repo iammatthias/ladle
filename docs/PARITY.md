@@ -302,7 +302,7 @@ Each "has" was checked against Ladle's code, not its docs. `docs/UX.md` sections
 | Edit (own) | bh | has | `Kit/DraftField.swift` (edit mode) | |
 | Edit keeps and edits embeds as tiles, rename uploads | #70 | has | `Kit/MessageEdit.swift`, `Timeline/ComposerView.swift`, `Timeline/Attachments.swift` (`AttachmentTile`) | Tiles above the editor's field with ×; an upload's name renames in place and goes as its `title`; the save sends the kept embeds as stored (`testAnEditRenamesAnUploadRemovesAnotherAndTheReplyReference` against aprond). |
 | Select (enter select mode) | #14, #54 | has | `Timeline/TimelineView.swift` (Select) | In the message's menu, on any message in the room that isn't deleted. |
-| Copy text | bh | has | `Kit/MessageMenu.swift` | |
+| Copy text, below Copy link | bh, #305 | has | `Kit/MessageMenu.swift` (`text`), `Timeline/TimelineView.swift` (`actions(for:)`) | The text as written, a markdown message's Markdown, for a message with text that isn't deleted, right after Copy Link as the web's ⋯ and long-press menus have it. The web's brief "Copied" has no counterpart: the menu closes on the tap. |
 | Copy link | #112 | has | `Kit/MessageMenu.swift` | Web form. |
 | Remove reply reference | bh | has | `Kit/MessageMenu.swift` (`removesReply`), `Kit/ServerSession.swift` (`removeReply`), `Kit/MessageEdit.swift` (`removesReply`) | In your own reply's menu, as the web's, and as an × on the editor's reply line, which waits for Save. A save without `reply_to` clears it on aprond. |
 | Delete with confirm | bh | has | `Timeline/TimelineView.swift` | |

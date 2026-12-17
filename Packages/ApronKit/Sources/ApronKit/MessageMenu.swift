@@ -8,16 +8,17 @@ public struct MenuLink: Hashable, Sendable {
     public var title: String
 }
 
-/// What a message's menu offers, as the session allows it: reactions, Reply, Copy Text, Select
-/// Text, Copy Link, Start Thread, Move To, the body's first three links, and Edit and Delete.
+/// What a message's menu offers, as the session allows it: reactions, Reply, Copy Link, Copy
+/// Text, Select Text, Start Thread, Move To, the body's first three links, and Edit and Delete.
 public struct MessageMenu: Sendable {
     /// The quick reactions and More Reactions: signed in, or away to sign back in (they queue), on
     /// a server with `reactions`.
     public var reacts: Bool
     /// Reply and the reactions are off, with the reason, for a user who may not write.
     public var mayWrite: Bool
-    /// Copy Text's text, as stored.
-    public var text: String
+    /// Copy Text's text, as written (`body.text`, a markdown message's Markdown); nil for a
+    /// deleted message or one without text, as apron-web offers it (#305).
+    public var text: String?
     /// Select Text's text, as read (`MessageText.plain`); nil for a message without text.
     public var selectableText: String?
     /// Copy Link's web link to the message.
@@ -38,7 +39,7 @@ public struct MessageMenu: Sendable {
     public init(_ message: MessageSnapshot, in session: ServerSession) {
         reacts = session.acts && session.offers("reactions")
         mayWrite = session.mayWrite
-        text = message.plainText
+        text = message.isTombstone || message.plainText.isEmpty ? nil : message.plainText
         selectableText = message.plainText.isEmpty ? nil : MessageText.plain(message.body)
         link = ApronLink(server: session.record.url, room: message.roomID, message: message.messageID).webURL
         startsThread = session.status == .signedIn && session.server?.has("rooms") == true && !message.isTombstone
