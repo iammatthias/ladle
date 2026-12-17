@@ -124,7 +124,8 @@ struct EmojiText: View {
 }
 
 /// A reaction entry in a chip: an emoji sequence as text, a custom emoji the catalog has as its
-/// image, and any other key as a dashed placeholder (§4.7).
+/// image, a text reaction as its text on one line, cut past about 16 characters as the web's, and
+/// any other key as a dashed placeholder (§4.7).
 struct ReactionGlyph: View {
     let entry: String
     let catalog: EmojiCatalog?
@@ -145,6 +146,8 @@ struct ReactionGlyph: View {
                 }
             }
             .frame(width: (height * (emoji.aspectRatio ?? 1)).rounded(), height: height.rounded())
+        } else if let text = ReactionEntry.text(entry) {
+            Text(text).lineLimit(1).truncationMode(.tail).frame(maxWidth: height * 7, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         } else {
             RoundedRectangle(cornerRadius: 3)
                 .strokeBorder(Palette.inkMuted, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))

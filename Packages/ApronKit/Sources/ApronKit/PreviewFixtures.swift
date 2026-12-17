@@ -515,7 +515,10 @@ public enum PreviewFixtures {
                 line(10, "ada", "Checklist: version bump, origin check on both servers, passkey AASA file, release notes."),
                 line(17, "bram", "AASA is live on home. Demo still serves the old app ID.", reactions: ["👀": ["ada"]]),
                 line(18, "ada", "I'll fix demo tonight."),
-                line(19, "dev", "Release notes draft is in the doc."),
+                // Suggested reactions (ext:suggest_reactions), one a text reaction (ext:text_reactions) Bram made.
+                line(19, "dev", "Release notes draft is in the doc. React 👍 if it's ready, or [Needs work].",
+                     reactions: ["[Needs work]": ["bram"]],
+                     ext: ["suggest_reactions": ["emojis": ["👍", "[Needs work]"], "labels": ["👍": "Ready to ship"]]]),
             ], rooms: [
                 ["room_id": .string(releaseThread), "log_id": .string(releaseThread), "parent_room_id": "general", "title": "Release",
                  "description": "Ship Friday, then freeze"],

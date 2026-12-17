@@ -203,8 +203,8 @@ struct MessageRow: View {
         if let unfurl = row.unfurl, row.unfurledEmbed == nil {
             FetchedLinkCard(url: unfurl, inset: Tokens.Space.s2) { EmptyView() }
         }
-        if let reactions = session.store.reactions(on: message.messageID) {
-            ReactionBar(session: session, reactions: reactions, onReact: onReact, onAdd: onAddReaction)
+        if case let chips = session.reactionChips(on: message), !chips.isEmpty {
+            ReactionBar(session: session, chips: chips, onReact: onReact, onAdd: onAddReaction)
                 .padding(.top, Tokens.Space.s1)
         }
         if let line = row.statusLine, let pending {
@@ -323,37 +323,39 @@ struct ReplyQuote: View {
 }
 
 /// The web's ReactionBar: chips as rounded boxes (#248), yours on accent-soft with an accent edge. Each chip takes
-/// a 44 pt target. A long press lists who reacted.
+/// a 44 pt target. A long press lists who reacted, under what the sender says the reaction means. A suggestion
+/// nobody has made (`ext:suggest_reactions`) is bare and faded at 0, first with the other suggestions.
 struct ReactionBar: View {
     let session: ServerSession
-    let reactions: [ReplayStore.ReactionSummary]
+    let chips: [ReactionChip]
     let onReact: (String) -> Void
     let onAdd: () -> Void
 
     var body: some View {
         FlowLayout(spacing: Tokens.Space.s1) {
-            ForEach(reactions, id: \.key) { reaction in
+            ForEach(chips, id: \.key) { reaction in
                 let mine = session.you.map { reaction.userIDs.contains($0.userID) } ?? false
                 let names = reaction.userIDs.map { session.users.user($0).flatMap(UserObject.init).map(session.displayName(for:)) ?? $0 }
-                let label = ReactionEntry.label(reaction.emoji, catalog: session.emojiCatalog)
+                let entry = ReactionEntry.label(reaction.emoji, catalog: session.emojiCatalog)
                 Button { onReact(reaction.emoji) } label: {
-                    chip(mine: mine) {
+                    chip(mine: mine, unmade: reaction.isUnmade) {
                         ReactionGlyph(entry: reaction.emoji, catalog: session.emojiCatalog)
-                        Text("\(reaction.userIDs.count)").monospacedDigit()
+                        Text("\(reaction.count)").monospacedDigit()
                     }
                 }
                 .buttonStyle(.plain)
                 .disabled(!session.mayWrite)
                 .contextMenu {
-                    Section("\(label) from") { ForEach(names, id: \.self) { Text($0) } }
+                    if let meaning = reaction.label { Text(meaning) }
+                    if !names.isEmpty { Section("\(entry) from") { ForEach(names, id: \.self) { Text($0) } } }
                 }
-                .accessibilityLabel("\(label), \(names.joined(separator: ", "))")
+                .accessibilityLabel(spoken(entry, reaction, names))
                 .accessibilityAddTraits(mine ? .isSelected : [])
                 .accessibilityHint(mine ? "Removes your reaction" : "Adds your reaction")
             }
             if session.server?.has("reactions") == true, session.mayWrite {
                 Button(action: onAdd) {
-                    chip(mine: false) { Image(systemName: "face.smiling").imageScale(.small) }
+                    chip(mine: false, unmade: false) { Image(systemName: "face.smiling").imageScale(.small) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Add a reaction")
@@ -361,14 +363,20 @@ struct ReactionBar: View {
         }
     }
 
-    private func chip<Label: View>(mine: Bool, @ViewBuilder _ label: () -> Label) -> some View {
+    private func spoken(_ entry: String, _ reaction: ReactionChip, _ names: [String]) -> String {
+        let who = reaction.isUnmade ? "suggested, no reactions yet" : names.joined(separator: ", ")
+        return [entry, reaction.label, who].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private func chip<Label: View>(mine: Bool, unmade: Bool, @ViewBuilder _ label: () -> Label) -> some View {
         HStack(spacing: Tokens.Space.s1) { label() }
             .apText(.ui)
             .foregroundStyle(mine ? Palette.ink : Palette.inkMuted)
             .padding(.horizontal, Tokens.Space.s2)
             .frame(height: Tokens.Size.chipH)
-            .background(mine ? Palette.accentSoft : Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.md).strokeBorder(mine ? Palette.accent : Palette.line))
+            .background(unmade ? Color.clear : mine ? Palette.accentSoft : Palette.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.md).strokeBorder(unmade ? Color.clear : mine ? Palette.accent : Palette.line))
+            .opacity(unmade ? Tokens.Opacity.dim : 1)
             .padding(.vertical, (Tokens.Size.touchTarget - Tokens.Size.chipH) / 2)
             .contentShape(Rectangle())
     }

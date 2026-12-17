@@ -1970,6 +1970,32 @@ final class ServerSessionTests: XCTestCase {
         try await joined.value
     }
 
+    /// ext:suggest_reactions: offered only where this user can react.
+    private func suggestedChips(capabilities: [String]) async throws -> [String] {
+        let socket = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signInAsGuest(on: socket)
+        await socket.deliver(["method": "message", "params": [
+            "message_id": "300", "log_id": "300", "room_id": "general", "from": ["user_id": "bob"], "body": ["text": "Ship it?"],
+            "ext": ["suggest_reactions": ["emojis": ["👍"]]],
+        ]])
+        await socket.deliver(["method": "reactions", "params": [
+            "log_id": "301", "message_id": "300", "room_id": "general", "reactions": [["from": ["user_id": "bob"], "emojis": ["🎉"]]],
+        ]])
+        await eventually("reaction installed") { session.store.reactions(on: LogID("300")!) != nil }
+        return session.reactionChips(on: try XCTUnwrap(session.store.message(LogID("300")!))).map(\.emoji)
+    }
+
+    func testSuggestedReactionsShowFirstWhereYouCanReact() async throws {
+        let chips = try await suggestedChips(capabilities: ["history", "rooms", "reactions"])
+        XCTAssertEqual(chips, ["👍", "🎉"])
+    }
+
+    func testWithoutCapabilityReactionsNoSuggestionShows() async throws {
+        let chips = try await suggestedChips(capabilities: ["history", "rooms"])
+        XCTAssertEqual(chips, ["🎉"])
+    }
+
     func testOperationsSendTheirFramesAndResendClientFieldsOnEdit() async throws {
         session.start()
         let socket = await transport(0)

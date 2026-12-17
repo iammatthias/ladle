@@ -152,9 +152,10 @@ extension EmojiKeys {
 }
 
 extension ReactionEntry {
-    /// What VoiceOver reads for a reaction: the emoji, a custom emoji's `alt` or key, or the key.
+    /// What VoiceOver reads for a reaction: the emoji, a custom emoji's `alt` or key, a text
+    /// reaction's text, or the key.
     public static func label(_ entry: String, catalog: EmojiCatalog?) -> String {
-        catalog?[entry]?.label ?? entry
+        catalog?[entry]?.label ?? text(entry) ?? entry
     }
 }
 
