@@ -281,7 +281,7 @@ final class LiveTypingTests: XCTestCase {
         type("Rolling back")
         type("Rolling back, @Bob", mentions: ["bob": "Bob"])
         await eventually("the edits") { self.write.shown == "Rolling back, @Bob" }
-        session.composerChanged(in: "general")
+        session.composerChanged("Rolling back, @Bob", in: "general")
         try await send(DraftField(text: "Rolling back, @Bob?", mentions: ["bob": "Bob"]))
         XCTAssertNil(session.liveMessage)
         await expectSent(3, #"{"id":"c4","method":"message","params":{"body":{"format":"markdown","mentions":["bob"],"text":"Rolling back, @Bob?"},"message_id":"120","reply_to":{"message_id":"90"},"room_id":"general"}}"#)

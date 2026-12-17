@@ -92,7 +92,8 @@ final class ServerSessionTests: XCTestCase {
         session = ServerSession(record: record, tokens: tokens, positions: positions, environment: environment())
     }
 
-    private func environment(opening: OpeningTimes = OpeningTimes()) -> ServerSession.Environment {
+    private func environment(opening: OpeningTimes = OpeningTimes(),
+                             typing: TypingTimes = TypingTimes(seconds: 15, refresh: .milliseconds(300), longest: .milliseconds(400))) -> ServerSession.Environment {
         let counter = Mutex(0)
         let transports = transports, clock = clock
         let environment = ServerSession.Environment(
@@ -105,7 +106,7 @@ final class ServerSessionTests: XCTestCase {
             pageSize: 3,
             fetchConnectionStatus: { [probes] url, origin in try probes.answer(url, origin) },
             readCursorInterval: .milliseconds(100),
-            typing: TypingTimes(seconds: 15, refresh: .milliseconds(300), idle: .milliseconds(150), longest: .milliseconds(400)),
+            typing: typing,
             now: { clock.now },
             opening: opening
         )
@@ -2575,20 +2576,64 @@ extension ServerSessionTests {
     private static let typing15 = #"{"method":"activity","params":{"room_id":"general","typing":15}}"#
     private static let typing0 = #"{"method":"activity","params":{"room_id":"general","typing":0}}"#
 
-    func testTypingGoesOnceARefreshAndStopsWhenTheComposerIsLeftAlone() async throws {
+    /// apron-web #308: servers count every typing frame, stops included, so a pause sends nothing
+    /// and lets the indicator run out; an emptied draft stops it.
+    func testTypingGoesOnceARefreshAPauseSendsNothingAndAnEmptiedDraftStops() async throws {
         let socket = queueTransport(capabilities: ["history", "rooms", "activity"])
         session.start()
         try await signInAsGuest(on: socket)
         for _ in 0 ..< 9 {
-            session.composerChanged(in: "general")
+            session.composerChanged("hi", in: "general")
             try await Task.sleep(for: .milliseconds(50))
         }
-        let sent = await frames(socket, count: 5)
-        XCTAssertEqual(Array(sent[2...]), [Self.typing15, Self.typing15, Self.typing0],
-                       "nine keystrokes over 450 ms: one frame, one refresh after 300 ms, then 0 after 150 ms idle")
+        let sent = await frames(socket, count: 4)
+        XCTAssertEqual(Array(sent[2...]), [Self.typing15, Self.typing15], "nine keystrokes over 450 ms: one frame, one refresh after 300 ms")
         try await Task.sleep(for: .milliseconds(250))
+        let paused = await socket.sentLog
+        XCTAssertEqual(paused.count, 4, "a pause sends no stop")
+        session.composerChanged(" \n", in: "general")
+        let emptied = await frame(socket, 4)
+        XCTAssertEqual(emptied, Self.typing0)
+        session.composerChanged("", in: "general")
+        try await Task.sleep(for: .milliseconds(100))
         let all = await socket.sentLog
-        XCTAssertEqual(all.count, 5, "nothing more once stopped")
+        XCTAssertEqual(all.count, 5, "stopped once")
+    }
+
+    func testAStopIsSkippedOnceTheIndicatorHasRunOut() async throws {
+        await session.stop()
+        session = ServerSession(record: record, tokens: tokens, positions: positions,
+                                environment: environment(typing: TypingTimes(seconds: 1, refresh: .seconds(1), longest: .seconds(1))))
+        let socket = queueTransport(capabilities: ["history", "rooms", "activity"])
+        session.start()
+        try await signInAsGuest(on: socket)
+        session.composerChanged("hi", in: "general")
+        let started = await frame(socket, 2)
+        XCTAssertEqual(started, #"{"method":"activity","params":{"room_id":"general","typing":1}}"#)
+        try await Task.sleep(for: .milliseconds(1100))
+        session.composerChanged("", in: "general")
+        session.show("general", true)
+        session.show("general", false)
+        try await Task.sleep(for: .milliseconds(100))
+        let all = await socket.sentLog
+        XCTAssertEqual(all.count, 3, "no stop for an indicator that ran out: \(all)")
+    }
+
+    func testSendingAMessageEmptiesTheDraftWithoutAStopButACommandStops() async throws {
+        let socket = queueTransport(capabilities: ["history", "rooms", "activity", "command"])
+        session.start()
+        try await signInAsGuest(on: socket)
+        session.composerChanged("hi", in: "general")
+        session.willSend("hi", in: "general")
+        session.composerChanged("", in: "general")
+        session.composerChanged("/topic x", in: "general")
+        session.willSend("/topic x", in: "general")
+        session.composerChanged("", in: "general")
+        let sent = await frames(socket, count: 5)
+        XCTAssertEqual(Array(sent[2...]), [Self.typing15, Self.typing15, Self.typing0], "a message ends it for others; a command does not")
+        try await Task.sleep(for: .milliseconds(100))
+        let all = await socket.sentLog
+        XCTAssertEqual(all.count, 5)
     }
 
     /// After apron-web's typing per room (#209): typing ends where it shows once you type
@@ -2597,8 +2642,8 @@ extension ServerSessionTests {
         let socket = queueTransport(capabilities: ["history", "rooms", "activity"])
         session.start()
         try await signInAsGuest(on: socket)
-        session.composerChanged(in: "general")
-        session.composerChanged(in: "random")
+        session.composerChanged("h", in: "general")
+        session.composerChanged("h", in: "random")
         let switched = await frames(socket, count: 5)
         XCTAssertEqual(Array(switched[2...]), [Self.typing15, Self.typing0, #"{"method":"activity","params":{"room_id":"random","typing":15}}"#])
         session.show("random", true)
@@ -2607,14 +2652,14 @@ extension ServerSessionTests {
         XCTAssertEqual(left[5], #"{"method":"activity","params":{"room_id":"random","typing":0}}"#)
         try await Task.sleep(for: .milliseconds(250))
         let all = await socket.sentLog
-        XCTAssertEqual(all.count, 6, "no zero again once the idle time passes")
+        XCTAssertEqual(all.count, 6, "no zero again")
     }
 
     func testAMessageEndsTypingWithoutAZero() async throws {
         let socket = queueTransport(capabilities: ["history", "rooms", "activity"])
         session.start()
         try await signInAsGuest(on: socket)
-        session.composerChanged(in: "general")
+        session.composerChanged("h", in: "general")
         let posting = Task { try await session.send("hi", in: "general") }
         _ = await frames(socket, count: 4)
         await socket.deliver(["id": "c3", "result": ["message_id": "200"]])
@@ -2628,7 +2673,7 @@ extension ServerSessionTests {
         let socket = queueTransport(capabilities: ["history", "rooms"])
         session.start()
         try await signInAsGuest(on: socket)
-        session.composerChanged(in: "general")
+        session.composerChanged("h", in: "general")
         try await Task.sleep(for: .milliseconds(250))
         let all = await socket.sentLog
         XCTAssertEqual(all.count, 2, "auth and room_list only: \(all)")

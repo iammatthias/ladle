@@ -1205,7 +1205,10 @@ struct TimelineView: View {
         let key = draftKey, drafts = drafts
         // Read before the draft empties, whose change would otherwise go out as a reset first.
         if composingLive { return session.sendLive(draft.field, in: roomID) }
-        if draft.field.isEdit { editing = nil } else { drafts[key] = ComposerDraft() }
+        if draft.field.isEdit { editing = nil } else {
+            session.willSend(draft.field.text, in: roomID)
+            drafts[key] = ComposerDraft()
+        }
         sentCount += 1
         let live = LiveDraft(forget: { drafts[key] = ComposerDraft(files: drafts[key].files) },
                              restore: { drafts.restore(ComposerDraft(field: $0), at: key) })

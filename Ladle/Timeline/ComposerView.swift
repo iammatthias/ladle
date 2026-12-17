@@ -205,8 +205,7 @@ struct ComposerView: View {
         .onAppear { if let pinned = shotPins.composer { panel = pinned } }
         .onChange(of: draft.field.text) {
             // Typing in the composer, never the editor, says so (§4.6), as the web's `composerInput`.
-            // An emptied field is most often a sent one, which the message itself ends.
-            if !draft.field.isEdit, !draft.field.text.isEmpty { session.composerChanged(in: roomID) }
+            if !draft.field.isEdit { session.composerChanged(draft.field.text, in: roomID) }
             if draft.field.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !draft.dismissedPreviews.isEmpty { draft.dismissedPreviews = [] }
         }
         .task(id: previewsShown ? draft.field.text : nil) {

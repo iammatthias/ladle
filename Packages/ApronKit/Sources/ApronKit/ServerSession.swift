@@ -202,7 +202,6 @@ public final class ServerSession {
     public internal(set) var typing: [String: [Typist]] = [:]
     /// When this user was last said to be typing in each room, and the timers that end it.
     @ObservationIgnored var typingSentAt: [String: ContinuousClock.Instant] = [:]
-    @ObservationIgnored var typingIdle: [String: Task<Void, Never>] = [:]
     /// Your pause (§4.5 `mute` without `room_id`) as the server last said; `pause` is it while it lasts.
     public internal(set) var pausedUntil: MuteEnd?
     /// Each room's mute (§4.5 `mute` with its `room_id`) as the server last said; `mute(of:)` reads it.

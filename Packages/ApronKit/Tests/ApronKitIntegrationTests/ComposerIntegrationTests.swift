@@ -43,7 +43,7 @@ final class ComposerIntegrationTests: XCTestCase {
         try await bob.open("general")
         let adaID = try XCTUnwrap(ada.you?.userID)
 
-        ada.composerChanged(in: "general")
+        ada.composerChanged("h", in: "general")
         try await waitFor("bob sees ada typing") { bob.typing["general"]?.map(\.user.userID) == [adaID] }
         XCTAssertEqual(ada.typing, [:], "your own typing never shows, even relayed to your other devices")
 
