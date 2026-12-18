@@ -177,8 +177,9 @@ struct Avatar: View {
     }
 
     /// `.ap-avatar-hued`: oklch(0.33 0.06 h) on oklch(0.86 0.08 h) in dark, oklch(0.92 0.045 h)
-    /// under oklch(0.42 0.12 h) in light.
-    static func tint(_ hue: Double, ink: Bool) -> Color {
+    /// under oklch(0.42 0.12 h) in light. Nonisolated: SwiftUI may resolve a dynamic color off the
+    /// main thread, where a provider that inherits the view's main-actor isolation traps.
+    nonisolated static func tint(_ hue: Double, ink: Bool) -> Color {
         Color(uiColor: UIColor { traits in
             let dark = traits.userInterfaceStyle != .light
             return switch (dark, ink) {
@@ -190,7 +191,7 @@ struct Avatar: View {
         })
     }
 
-    static func oklch(_ l: Double, _ c: Double, _ h: Double) -> UIColor {
+    nonisolated static func oklch(_ l: Double, _ c: Double, _ h: Double) -> UIColor {
         let a = c * cos(h * .pi / 180), b = c * sin(h * .pi / 180)
         let l_ = pow(l + 0.3963377774 * a + 0.2158037573 * b, 3)
         let m_ = pow(l - 0.1055613458 * a - 0.0638541728 * b, 3)
