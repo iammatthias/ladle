@@ -79,7 +79,7 @@ it); the installed iOS 27.1 and 27.2 runtimes run only the iPhone Duo.
 public demo. Run it on "Ladle iPhone" and an iPhone Duo before a release.
 
 - Renderer-only knobs (`fixedTypeSize`, `shotPins`, `heldPaneLoading`, `scenePhase = .inactive`,
-  `canScan`, `startMethod`) are never set by the app.
+  `canScan`, `startMethod`, `startPasskeyOffer`) are never set by the app.
 - Do not register this Mac with the developer account (`-allowProvisioningUpdates`) to run the app
   as "Designed for iPad" unless the owner asks.
 - `docs/DESIGN-REVIEW.md` has what a Mac render cannot show and why other routes failed.
@@ -94,8 +94,11 @@ The research behind these rules, with Apple doc links and what still needs a dev
 - A token is bound to the origin of the client that obtained it, so each `ServerRecord` has its own
   `origin` sent as the `Origin` header. Device tokens from `/invite-device add` sign in from any
   origin.
+- External sign-in is §4.12's OAuth 2.1 profile: `client_id` `app.ladle.ios`, redirect
+  `app.ladle.ios:/signed-in`, through `ASWebAuthenticationSession`.
 - Passkeys work only for the build's associated domains, and the record's origin must be
-  `https://<rpID>`, since the platform signs that. Check before the system sheet opens.
+  `https://<rpID>`, since the platform signs that. Check before the system sheet opens. Where the
+  RP ID isn't an associated domain, the begin's passkey page (§4.10.1) opens instead.
 - The associated domains are the owner's private server names. They live in the gitignored
   `Config/Domains.xcconfig`. Never commit it, a token, or the owner's personal identifiers. The
   team ID and bundle ID are fine.
@@ -123,6 +126,11 @@ The research behind these rules, with Apple doc links and what still needs a dev
 
 ```sh
 scripts/sync-fixtures.sh --check && swift test --package-path Packages/ApronKit
+scripts/check-frames.sh
 ./build.sh build
 ./build.sh shots /path/to/out
 ```
+
+`scripts/check-frames.sh` checks the frames Ladle sends against the pinned schema. Before a release,
+also run `APRON_INTEROP_URL=ws://… swift test --package-path Packages/ApronKit --filter InteropTests`
+against another Apron 11 server, such as apron-server-go.
