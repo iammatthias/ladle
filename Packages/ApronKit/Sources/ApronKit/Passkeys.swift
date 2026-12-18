@@ -93,11 +93,6 @@ public struct PasskeyDomains: Hashable, Sendable {
         }
     }
 
-    /// Whether `domain` is one of the list's own entries, not one a `*.` entry covers.
-    public func lists(_ domain: String) -> Bool {
-        domains.contains(domain.lowercased())
-    }
-
     /// Whether a passkey for the server at `url` could be asked for: its host, or a domain the
     /// host is under, is covered. The RP ID itself comes only with a ceremony's begin step.
     public func covers(server url: URL) -> Bool {
@@ -199,16 +194,17 @@ public struct PasskeyChallenge: Hashable, Sendable {
         return !isAddress && rpID.contains(".") && host.hasSuffix("." + rpID)
     }
 
-    /// The checks before the system sheet opens, after the RP ID's: a parent RP ID must be listed
-    /// exactly among the build's associated domains, the app must be associated with the domain,
-    /// and the connection's origin must be the one the platform signs.
+    /// The checks before the system sheet opens, after the RP ID's: the build's associated
+    /// domains must cover the RP ID, as Apple matches them, and the connection's origin must be
+    /// the one the platform signs.
     ///
     /// §4.10 refuses a parent that is a public suffix. Apple has no public suffix API, and a
-    /// hand-kept list misses most of the real one (`s3.amazonaws.com`), so Ladle takes a parent
-    /// only where the owner named it for this build: a public suffix's operator serves no
-    /// association file for Ladle, and a `*.` entry never vouches for one.
+    /// hand-kept list misses most of the real one (`s3.amazonaws.com`). The platform holds the
+    /// line instead: it runs a ceremony only for a domain that serves an association file naming
+    /// Ladle, which a public suffix's operator never does. A `*.` entry covers the subdomains
+    /// under it, a parent included, but not the domain it names (`*.example.org` is not
+    /// `example.org`).
     public func check(domains: PasskeyDomains, origin: String) throws {
-        if rpID != host, !domains.lists(rpID) { throw PasskeyError.notAssociated(rpID: rpID) }
         guard domains.covers(rpID) else { throw PasskeyError.notAssociated(rpID: rpID) }
         let expected = "https://" + rpID
         guard origin.lowercased().trimmingSuffix("/") == expected else {

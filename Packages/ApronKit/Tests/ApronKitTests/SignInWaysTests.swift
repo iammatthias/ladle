@@ -125,22 +125,22 @@ final class SignInWaysTests: XCTestCase {
         XCTAssertTrue(sheet.asked.isEmpty)
     }
 
-    func testAPublicSuffixAboveTheServerNeverReachesTheSheet() async throws {
+    func testTheDomainAWildcardNamesNeverReachesTheSheet() async throws {
         await session.stop()
-        session = makeSession(ServerRecord(id: record.id, url: URL(string: "wss://tenant.s3.amazonaws.com/ws")!, origin: "https://s3.amazonaws.com"),
-                              domains: PasskeyDomains("*.amazonaws.com"))
+        session = makeSession(ServerRecord(id: record.id, url: URL(string: "wss://chat.example.org/ws")!, origin: "https://example.org"),
+                              domains: PasskeyDomains("*.example.org"))
         session.start()
         let socket = await transport(0)
         await eventually("signed out") { session.status == .signedOut }
         let sheet = StubAuthenticator(assertion)
         let signIn = Task { try await session.usePasskey(.login, with: sheet) }
         _ = await frames(socket, count: 1)
-        await socket.deliver(["id": "c1", "result": ["challenge_id": "ch1", "public_key": ["challenge": "AAEC", "rpId": "s3.amazonaws.com"]]])
+        await socket.deliver(["id": "c1", "result": ["challenge_id": "ch1", "public_key": ["challenge": "AAEC", "rpId": "example.org"]]])
         do {
             _ = try await signIn.value
             XCTFail("expected a refusal")
         } catch {
-            XCTAssertEqual(errorText(error), PasskeyDomains.unavailableWords(for: "s3.amazonaws.com"))
+            XCTAssertEqual(errorText(error), PasskeyDomains.unavailableWords(for: "example.org"))
         }
         XCTAssertTrue(sheet.asked.isEmpty)
     }

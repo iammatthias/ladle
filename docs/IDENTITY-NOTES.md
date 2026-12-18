@@ -82,13 +82,19 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   registration a new account under a new `user_id`. Before the system sheet opens:
   apron-web's RP ID check (#183, `PasskeyChallenge`: the RP ID is `rp.id` when registering and
   `rpId` when signing in, and options without one are refused (§4.10); it must be the host, or a
-  domain of two labels or more that the host is under), then a parent RP ID must be listed exactly
-  among the build's associated domains, which stands in for §4.10's public suffix refusal: Apple
-  has no public suffix API, a hand-kept list missed most of the real one (`s3.amazonaws.com`), and
-  bundling the list would mean a generated data file that changes weekly. A public suffix's
-  operator serves no association file for Ladle, so a parent the owner named is never one, and a
-  `*.` entry never vouches for a parent. Then the build's associated domains (`PasskeyDomains`, from the Info.plist key
-  `LadlePasskeyDomains`, since entitlements can't be read at run time), then the record's origin
+  domain of two labels or more that the host is under), then the build's associated domains must cover the RP ID as Apple matches them: Apple's
+  docs say a `*.` prefix matches "all of its subdomains" for every service but App Clips, and that
+  `example.com`, `www.example.com` and `support.example.com` each need an entry, so `*.example.com`
+  covers `a.example.com` and `a.b.example.com`, a parent included, but not `example.com`. The owner
+  chose this so a wildcard entry makes passkeys work on any server under it. It stands in for
+  §4.10's public suffix refusal: Apple has no public suffix API, a hand-kept list missed most of
+  the real one (`s3.amazonaws.com`), and the platform runs a ceremony only for a domain whose
+  association file names Ladle, which a public suffix's operator never serves. No entitlement
+  reaches arbitrary third-party domains: `com.apple.developer.web-browser.public-key-credential`
+  is only for an app that acts as the user's web browser, so a server outside the associated
+  domains signs in through its passkey page (§4.10.1). The build's associated domains are read as
+  `PasskeyDomains`, from the Info.plist key `LadlePasskeyDomains`, since entitlements can't be
+  read at run time. Last, the record's origin
   must be `https://<rpID>`: aprond binds the ceremony and its token to the connection's `Origin`
   (`with_registration_origin(c.origin)`), and the platform signs `https://<rpID>`. A held session
   (`heldAccount`, `passkeyHold`): a passkey account whose saved token the server refused signs

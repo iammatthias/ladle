@@ -42,7 +42,7 @@ final class PasskeysTests: XCTestCase {
     /// §4.10 refuses a parent RP ID that is a public suffix. Ladle carries no public suffix list:
     /// a parent is taken only where this build lists it exactly among its associated domains,
     /// which a public suffix's operator never is.
-    func testAParentRelyingPartyIsTakenOnlyWhereTheBuildListsItExactly() throws {
+    func testAParentRelyingPartyIsTakenWhereTheBuildsDomainsCoverItAsApplesWildcardDoes() throws {
         func parentRefusal(_ rpID: String, server: String, domains: String) -> String? {
             do {
                 let options = try challenge(["challenge": "AAEC", "rpId": .string(rpID)], .login, server: server)
@@ -54,14 +54,14 @@ final class PasskeysTests: XCTestCase {
                 return "\(error)"
             }
         }
-        XCTAssertEqual(parentRefusal("s3.amazonaws.com", server: "wss://tenant.s3.amazonaws.com/ws", domains: "*.amazonaws.com"),
-                       PasskeyDomains.unavailableWords(for: "s3.amazonaws.com"),
-                       "a public suffix no hand-kept list named, covered only by a wildcard")
-        XCTAssertEqual(parentRefusal("co.uk", server: "wss://chat.example.co.uk/", domains: "*.co.uk"),
-                       PasskeyDomains.unavailableWords(for: "co.uk"))
-        XCTAssertEqual(parentRefusal("eu.example.org", server: "wss://chat.eu.example.org/", domains: "*.example.org"),
-                       PasskeyDomains.unavailableWords(for: "eu.example.org"),
-                       "a wildcard doesn't vouch for a parent")
+        XCTAssertNil(parentRefusal("eu.example.org", server: "wss://chat.eu.example.org/", domains: "*.example.org"),
+                     "a wildcard vouches for every subdomain under it, a parent included")
+        XCTAssertNil(parentRefusal("b.example.org", server: "wss://a.b.example.org/", domains: "*.example.org"))
+        XCTAssertEqual(parentRefusal("example.org", server: "wss://chat.example.org/", domains: "*.example.org"),
+                       PasskeyDomains.unavailableWords(for: "example.org"),
+                       "as Apple matches it, *.example.org covers its subdomains, not example.org itself")
+        XCTAssertEqual(parentRefusal("example.org", server: "wss://chat.example.org/", domains: "*.chat.example.org"),
+                       PasskeyDomains.unavailableWords(for: "example.org"))
         XCTAssertEqual(parentRefusal("apron.chat", server: "wss://server.apron.chat/", domains: ""), PasskeyDomains.unavailableWords(for: "apron.chat"),
                        "an honest parent this build doesn't list says where passkeys work instead")
         XCTAssertNil(parentRefusal("example.co.uk", server: "wss://chat.example.co.uk/", domains: "example.co.uk"))
