@@ -95,6 +95,17 @@ final class OutboxHandoffTests: ScriptedSessionCase {
         XCTAssertEqual(rows(), ["400 other words", "pending-q-c3 hello (logged 401)"])
     }
 
+    func testARefusalAfterAnEchoGivesTheMessageItsOwnRowBack() async throws {
+        try session.post("hello", in: "general")
+        _ = await sent(socket, count: 3)
+        await socket.deliver(echo("400", "hello"))
+        await installed("400")
+        XCTAssertEqual(rows(), ["pending-q-c3 hello (echoed 400, sending)"])
+        await socket.deliver(["id": "q-c3", "error": ["code": -32001, "message": "Not here"]])
+        await eventually("refused") { session.outbox.first?.isFailed == true }
+        XCTAssertEqual(rows(), ["400 hello", "pending-q-c3 hello (not sent: Not here)"], "the echo was another device's after all")
+    }
+
     func testAMessageStartingWithASlashReadsAsSentAndItsEchoIsKnown() async throws {
         _ = try await session.submit(ComposerDraft(field: DraftField(text: "//status is a word here")), in: "general")
         _ = await sent(socket, count: 3)

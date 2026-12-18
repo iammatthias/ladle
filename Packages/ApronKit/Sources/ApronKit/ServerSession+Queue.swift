@@ -123,8 +123,9 @@ public enum QueueMark: Hashable, Sendable {
 /// The outbox on this device, one file per account (`ServerRecord.id`): `Outbox/<id>.json` beside
 /// `servers.json`, `{"actions": [...]}` in order, written whole and atomically on each change, so
 /// what waits survives a relaunch. It holds no token. A message with files and a sent message
-/// handing its row over are not kept: neither outlives the launch. A failed write leaves the file
-/// as it was and throws.
+/// handing its row over are not kept: neither outlives the launch. Where the atomic write can't be
+/// made, the file is overwritten in place, so it never keeps an action that went; a write that
+/// fails both ways throws.
 public struct OutboxFile: Sendable {
     public let url: URL
 
@@ -140,8 +141,16 @@ public struct OutboxFile: Sendable {
     func write(_ actions: [QueuedAction]) throws {
         let kept = actions.compactMap(\.kept)
         guard !kept.isEmpty else { return try clear() }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONValue.object(["actions": .array(kept)]).serializedData().write(to: url, options: .atomic)
+        let data = try JSONValue.object(["actions": .array(kept)]).serializedData()
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            guard let handle = try? FileHandle(forWritingTo: url) else { throw error }
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            try handle.truncate(atOffset: UInt64(data.count))
+        }
     }
 
     public func remove() { try? clear() }
@@ -623,7 +632,10 @@ extension ServerSession {
     }
 
     func mark(_ id: String, _ state: QueuedAction.State) {
-        if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].state = state }
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        outbox[index].state = state
+        // A failed message's row goes back to its own reading, off a message read as its echo.
+        if case .failed = state { outbox[index].echoID = nil }
     }
 
     /// Fails an action the server refused, or that can't go: it was not done, so it no longer
@@ -632,6 +644,7 @@ extension ServerSession {
         guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
         outbox[index].state = .failed(reason)
         outbox[index].sentParams = nil
+        outbox[index].echoID = nil
     }
 
     func saveOutbox() {
