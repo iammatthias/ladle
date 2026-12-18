@@ -30,7 +30,10 @@ if [[ $ACTION == shots ]]; then
   # timeout. Ignoring saved state skips the question.
   TZ=UTC LADLE_SHOTS_DIR=$OUT timeout 600 \
     "${DERIVED_DATA:-build}/Build/Products/Debug-maccatalyst/LadleShots.app/Contents/MacOS/LadleShots" -ApplePersistenceIgnoreState YES 2>/dev/null
+  rc=$?
   ls "$OUT" | wc -l | xargs echo "files in $OUT:"
+  # A renderer that crashes partway leaves the shots before the crash: a count alone hides it.
+  (( rc == 0 )) || { echo "LadleShots exited $rc before the last shot" >&2; exit $rc; }
   exit
 fi
 
