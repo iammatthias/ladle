@@ -880,8 +880,8 @@ enum Renderer {
             return
         }
         guard home.outbox.isEmpty, let photo = staged.compactMap(\.attachment).first else { return }
-        home.post(PreviewServer.refusedText, in: PreviewFixtures.busyRoomID)
-        home.post(PreviewServer.heldText, in: PreviewFixtures.busyRoomID, attachments: [photo])
+        try? home.post(PreviewServer.refusedText, in: PreviewFixtures.busyRoomID)
+        try? home.post(PreviewServer.heldText, in: PreviewFixtures.busyRoomID, attachments: [photo])
         for _ in 0..<100 where home.outbox.first?.state == .sending {
             try? await Task.sleep(for: .milliseconds(20))
         }
