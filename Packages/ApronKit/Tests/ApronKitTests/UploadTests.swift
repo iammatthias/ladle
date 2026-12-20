@@ -628,7 +628,7 @@ final class UploadSessionTests: XCTestCase {
         XCTAssertEqual(item.message?.text, "")
         XCTAssertTrue(session.uploadProgress.isEmpty)
 
-        session.retry(item.id)
+        try session.retry(item.id)
         let again = await sent(3)
         XCTAssertEqual(again, #"{"id":"q-c5","method":"message","params":{"body":{"embeds":[{"kind":"upload","title":"big.mov"}],"format":"markdown","text":""},"room_id":"general"}}"#)
     }

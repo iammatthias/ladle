@@ -76,7 +76,8 @@ final class UpdateSignOutTests: XCTestCase {
         let counter = Mutex(0)
         let environment = ServerSession.Environment(makeTransport: { [made] record in
             let transport = FakeTransport()
-            Task { await transport.deliver(ServerSessionTests.greeting) }
+            Task { await transport.deliver(["method": "server", "params": ["apron": 11, "auth": ["email", "token", "guest"],
+                                                                            "capabilities": ["history", "rooms", "activity"]]]) }
             made.list.withLock { $0.append((record.url, transport)) }
             return transport
         }, makeRequestID: { counter.withLock { $0 += 1; return "c\($0)" } })
@@ -118,6 +119,37 @@ final class UpdateSignOutTests: XCTestCase {
         let toB = await sent(to: "b.example.org")
         XCTAssertFalse(toB.contains { $0.contains("tok-from-a") }, "\(toB)")
         XCTAssertFalse(atB.queuesWhileAway, "no saved sign-in to queue for")
+    }
+
+    func testWhatTheOldAddressKeptIsNeverSentWhenTheSameUserSignsBackIn() async throws {
+        FileReadPositionStore(directory: directory).advance("secret-room", to: LogID("900")!, server: moved, user: "ada")
+        let ms = String(Int64(Date().timeIntervalSince1970 * 1000))
+        let lines: [JSONValue] = [
+            ["apron_archive": 1, "you": ["user_id": "ada"], "ladle_kept": ["rooms": ["secret-room": [
+                "checkpoint": .string(ms), "older": false, "start": .string(ms), "caught_up_at": .number(ms),
+            ]]]],
+            ["joined": [["room_id": "secret-room"]]],
+            ["messages": [["message_id": .string(ms), "log_id": .string(ms), "room_id": "secret-room", "from": ["user_id": "bob"],
+                           "body": ["text": "kept at A"]]]],
+        ]
+        try FileHistoryFiles(directory: directory).write(Data(lines.map { $0.serialized() }.joined(separator: "\n").utf8),
+                                                        for: KeptAccount(server: moved, userID: "ada"))
+        let store = try makeStore()
+        XCTAssertEqual(FileReadPositionStore(directory: directory).positions(server: moved, user: "ada"), [:], "A's read positions go with A's token")
+        XCTAssertNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: moved, userID: "ada")), "and A's kept history")
+
+        let atB = try XCTUnwrap(store.session(for: moved))
+        await eventually("signed out at B") { atB.status == .signedOut }
+        let signIn = Task { try await atB.signIn(.token("tok-b")) }
+        let socket = try XCTUnwrap(made.list.withLock { $0.last { $0.url.host() == "b.example.org" }?.transport })
+        await eventually("auth sent") { await socket.sentLog.count >= 2 }
+        let frames = await socket.sentLog.map { try! JSONValue(parsing: $0) }
+        await socket.deliver(["id": frames[0]["id"]!, "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "tok-b"]])
+        await socket.deliver(["id": frames[1]["id"]!, "result": ["joined": []]])
+        _ = try await signIn.value
+        try await Task.sleep(for: .milliseconds(200))
+        let toB = await sent(to: "b.example.org")
+        XCTAssertFalse(toB.contains { $0.contains("secret-room") }, "\(toB)")
     }
 
     func testAKeychainThatWontSayIsTakenToHoldAToken() async throws {

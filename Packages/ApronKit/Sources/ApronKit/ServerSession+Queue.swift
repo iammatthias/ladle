@@ -107,6 +107,12 @@ public struct QueuedAction: Identifiable, Hashable, Sendable {
     var isMergeable: Bool { state == .sending && sentParams == nil }
 }
 
+extension QueuedAction.Kind {
+    var readsTheClock: Bool {
+        if case .mute(_, .at?) = self { true } else { false }
+    }
+}
+
 /// What a room's row in the rooms list says of what you did there.
 public enum QueueMark: Hashable, Sendable {
     case waiting
@@ -139,8 +145,22 @@ public struct OutboxFile: Sendable {
         url = directory.appending(path: "Outbox").appending(path: id.uuidString + ".json")
     }
 
-    /// Where a file that can't be read is moved, so no later save writes over it.
+    /// Where the first file that can't be read is moved; later ones go to `<id>.unreadable-2.json`
+    /// and on, so no unreadable file is ever written over.
     var asideURL: URL { url.deletingPathExtension().appendingPathExtension("unreadable.json") }
+
+    private var asideURLs: some Sequence<URL> {
+        let stem = url.deletingPathExtension()
+        return (1...).lazy.map { stem.appendingPathExtension($0 == 1 ? "unreadable.json" : "unreadable-\($0).json") }
+    }
+
+    /// Every file set aside so far, gaps included.
+    var setAside: [URL] {
+        let folder = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent + ".unreadable"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
+        return names.filter { $0.hasPrefix(stem) }.map { folder.appending(path: $0) }
+    }
 
     struct Unreadable: Error {}
 
@@ -156,6 +176,8 @@ public struct OutboxFile: Sendable {
         guard !data.isEmpty else { return [] }
         guard let json = try? JSONValue(parsing: data), let actions = json["actions"]?.arrayValue else { throw Unreadable() }
         let kept = actions.compactMap(QueuedAction.init(kept:))
+        // One action that doesn't read makes the file unreadable, never a queue missing it.
+        guard kept.count == actions.count else { throw Unreadable() }
         guard json["version"] == nil else { return kept }
         return kept.map { action in
             var held = action
@@ -164,10 +186,10 @@ public struct OutboxFile: Sendable {
         }
     }
 
-    /// Moves an unreadable file aside, replacing one moved before.
-    func setAside() {
-        try? FileManager.default.removeItem(at: asideURL)
-        try? FileManager.default.moveItem(at: url, to: asideURL)
+    /// Moves an unreadable file aside, beside any moved before.
+    func moveAside() {
+        guard let free = asideURLs.first(where: { !FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }) else { return }
+        try? FileManager.default.moveItem(at: url, to: free)
     }
 
     func write(_ actions: [QueuedAction]) throws {
@@ -181,7 +203,7 @@ public struct OutboxFile: Sendable {
     /// Deletes the queue and any file set aside as unreadable.
     public func remove() {
         try? clear()
-        try? FileManager.default.removeItem(at: asideURL)
+        for aside in setAside { try? FileManager.default.removeItem(at: aside) }
     }
 
     /// Deletes the file, or, where it can't be deleted, empties it in place, which takes no room
@@ -350,10 +372,19 @@ extension ServerSession {
 
     /// Asks again for a failed action: a refused one as a new request, one never answered as the
     /// same request, since it may have gone through (§1.2).
-    public func retry(_ id: String) {
+    /// Throws `OutboxNotKept`, leaving the action as it was, when the device can't save it: a
+    /// new request id that went unsaved would be another one at the next launch.
+    public func retry(_ id: String) throws {
         guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
-        if outbox[index].isFailed, outbox[index].sentParams == nil { outbox[index].requestID = "q-" + environment.makeRequestID() }
-        outbox[index].state = .sending
+        var next = outbox
+        if next[index].isFailed, next[index].sentParams == nil { next[index].requestID = "q-" + environment.makeRequestID() }
+        next[index].state = .sending
+        do {
+            try keep(next)
+        } catch {
+            unkept = (id, "retried")
+            throw error
+        }
         Task { await drainOutbox() }
     }
 
@@ -368,7 +399,7 @@ extension ServerSession {
         do {
             try keep(outbox.filter { $0.id != id })
         } catch {
-            undiscarded = id
+            unkept = (id, "discarded")
             throw error
         }
     }
@@ -432,7 +463,7 @@ extension ServerSession {
         case .sending where status == .signedIn: going
         case .sending: "\(later) once \(isOffline ? "you’re back online" : "reconnected")"
         }
-        if action.id == undiscarded { return words + " Not discarded: this device couldn’t save the change." }
+        if let unkept, unkept.action == action.id { return words + " Not \(unkept.change): this device couldn’t save the change." }
         return outboxNotKept && action.kept != nil ? words + " Not saved on this device." : words
     }
 
@@ -591,7 +622,16 @@ extension ServerSession {
         // Taken, before anything is awaited: from here it is this request, so a change made while
         // it goes, even while its room is joined first, queues behind it rather than merging into it.
         let (method, params) = action.sentParams.map { (Self.method(of: action.kind), $0) } ?? request(for: action.kind)
-        if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) { outbox[index].sentParams = params }
+        if action.sentParams == nil, let index = outbox.firstIndex(where: { $0.id == action.id }) {
+            outbox[index].sentParams = params
+            // Params read off the clock (a timed mute's seconds) go only once saved: the next
+            // launch would make others under the same id, which the server takes for the same
+            // request (§1.2). Any other request is made again the same.
+            if outboxNotKept, action.kind.readsTheClock {
+                outbox[index].sentParams = nil
+                throw OutboxNotKept()
+            }
+        }
         switch action.kind {
         case .message(let message):
             try await joinFirst(message.roomID)
@@ -689,7 +729,7 @@ extension ServerSession {
         do {
             try outboxFile.write(outbox)
             outboxNotKept = false
-            undiscarded = nil
+            unkept = nil
         } catch {
             outboxNotKept = true
         }

@@ -170,6 +170,19 @@ final class ConnectSubmitTests: XCTestCase {
         XCTAssertFalse(toA.contains { $0.contains("TOKB") }, "B's token never goes to A")
     }
 
+    func testAPastedLinksTokenStaysBoundToItsServerThroughWhitespaceAndAChangedAddress() async throws {
+        var form = ConnectForm(record: nil, mayWrite: false, prefill: nil)
+        form.accept("https://link.apron.chat/#server=\(urlA.absoluteString)&token=TOKA")
+        XCTAssertEqual([form.address, form.token], [urlA.absoluteString, "TOKA"])
+        form.token += " "
+        form.address = urlB.absoluteString
+        let (_, sending) = try await submit(&form)
+        let message = await refusal(sending)
+        XCTAssertEqual(message, "Ladle didn’t use this sign-in link: it is for a.example/ws, not b.example/ws.")
+        let toB = await sent(to: "b.example")
+        XCTAssertFalse(toB.contains { $0.contains("TOKA") }, "A's token never goes to B: \(toB)")
+    }
+
     func testACodeFieldLinkWithoutAServerIsNotSentAsACode() async throws {
         let (recordA, formA) = try await proposed(at: urlA)
         var form = formA

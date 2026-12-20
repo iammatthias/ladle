@@ -216,6 +216,29 @@ final class AddressChangeTests: XCTestCase {
         XCTAssertEqual(try tokens.token(for: id), "tok-a")
     }
 
+    func testARecordSignedOutKeepingItsHistoryIsNeverTakenForOneThatNeverSignedIn() async throws {
+        let store = try makeStore()
+        let atA = try XCTUnwrap(store.session(for: id))
+        await atA.signOut()
+        XCTAssertNil(try tokens.token(for: id))
+        XCTAssertNil(store.records[0].account)
+        var form = ConnectForm(record: store.records[0], mayWrite: true, prefill: nil)
+        form.address = b.absoluteString
+        _ = try await store.save(form.saved(at: b), replacing: id)
+        XCTAssertEqual(store.records.map(\.url), [a, b], "it signed in once, so it keeps its place and what it kept")
+        XCTAssertNotNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: id, userID: "ada")))
+        let relaunched = try makeStore()
+        XCTAssertEqual(relaunched.records.map(\.url), [a, b])
+    }
+
+    func testASetAsideOutboxAloneIsSweptAtTheNextLoad() async throws {
+        let orphan = UUID()
+        let outbox = OutboxFile(directory: directory, id: orphan)
+        try Data("torn".utf8).write(to: outbox.asideURL)
+        _ = try makeStore()
+        await eventually("swept") { !FileManager.default.fileExists(atPath: outbox.asideURL.path(percentEncoded: false)) }
+    }
+
     func testWhatAnInterruptedRemovalLeftIsSweptAtTheNextLoad() async throws {
         let orphan = UUID()
         let outbox = OutboxFile(directory: directory, id: orphan)

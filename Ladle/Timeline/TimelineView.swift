@@ -955,7 +955,7 @@ struct TimelineView: View {
             Button("Cancel Sending", systemImage: "xmark.circle", role: .destructive) { try? session.discard(pending.id) }
                 .disabled(pending.id == session.inFlightAction)
         case .failed:
-            Button("Retry", systemImage: "arrow.clockwise") { session.retry(pending.id) }
+            Button("Retry", systemImage: "arrow.clockwise") { try? session.retry(pending.id) }
             Button("Discard", systemImage: "trash", role: .destructive) { try? session.discard(pending.id) }
         case .sent:
             EmptyView()

@@ -360,7 +360,7 @@ public final class ServerSession {
         do {
             outbox = try outboxFile?.read() ?? []
         } catch {
-            outboxFile?.setAside()
+            outboxFile?.moveAside()
             outboxUnreadable = true
         }
         self.receiptSettings = receiptSettings
@@ -854,9 +854,10 @@ public final class ServerSession {
     /// Records who is signed in; `signedIn` with a sign-in here, whose token came from `url`.
     private func setAccount(_ account: ServerRecord.Account?, signedIn: Bool = false) {
         let credential = signedIn ? .fromURL : record.credential
-        guard record.account != account || record.credential != credential else { return }
+        guard record.account != account || record.credential != credential || (signedIn && !record.hasSignedIn) else { return }
         record.account = account
         record.credential = credential
+        if signedIn { record.hasSignedIn = true }
         onRecordChange?(record)
     }
 
@@ -1598,8 +1599,9 @@ public final class ServerSession {
     public internal(set) var outboxNotKept = false
     /// The outbox file was there but couldn't be read, so it was set aside unsent (`OutboxFile.read`).
     public internal(set) var outboxUnreadable = false
-    /// The action whose Discard the device couldn't save, until the outbox is next saved.
-    public internal(set) var undiscarded: String?
+    /// The action whose Discard or Retry the device couldn't save, and which it was, until the
+    /// outbox is next saved.
+    public internal(set) var unkept: (action: String, change: String)?
     @ObservationIgnored var drainingOutbox = false
     /// The queued action whose request awaits its result: for a message, the one an echo from you can be.
     @ObservationIgnored var inFlight: String?

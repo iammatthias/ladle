@@ -123,7 +123,7 @@ final class OutboxHandoffTests: ScriptedSessionCase {
         XCTAssertEqual(rows(), ["pending-q-c3 hello (not sent: Too long for this server.)"])
         XCTAssertEqual(session.timelineItems("general", lineBefore: nil).compactMap(\.storedMessage).count, 0)
 
-        session.retry("q-c3")
+        try session.retry("q-c3")
         let retried = await sent(socket, count: 4)[3]
         XCTAssertEqual(try JSONValue(parsing: retried)["id"], "q-c4", "a refused request is asked again as a new one (§1.2)")
         XCTAssertEqual(rows(), ["pending-q-c3 hello (sending)"], "under the same row")

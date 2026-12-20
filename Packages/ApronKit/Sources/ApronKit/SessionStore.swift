@@ -100,7 +100,14 @@ public final class SessionStore {
             let id = loaded[index].id
             // A Keychain that won't say is taken to hold one: the session never presents it.
             let held = (try? tokens.token(for: id) == nil) != true
-            if held { try? tokens.setToken(nil, for: id) }
+            if held {
+                try? tokens.setToken(nil, for: id)
+                // What else the old address left that a session sends once signed in: read
+                // positions go out as cursors, kept history as its rooms' catch-up.
+                positions.remove(server: id)
+                historyFiles?.remove(server: id, userID: nil)
+                historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
+            }
             loaded[index].credential = held ? .signInAgain : .fromURL
         }
         for record in loaded where sessions[record.id] == nil {
@@ -202,13 +209,13 @@ public final class SessionStore {
         return session
     }
 
-    /// Adds `record`, in place of the one at `replacing` where that never signed in: it holds
-    /// nothing to keep, and so a fixed typo leaves no entry behind.
+    /// Adds `record`, in place of the one at `replacing` where no account ever signed in there
+    /// (`ServerRecord.hasSignedIn`): it holds nothing to keep, and so a fixed typo leaves no entry.
     private func insert(_ record: ServerRecord, replacing index: Int? = nil) async throws -> ServerSession {
         if let existing = sessions[record.id] { return existing }
         var next = records + [record]
         var replaced: UUID?
-        if let index, records[index].account == nil, (try? tokens.token(for: records[index].id) == nil) == true {
+        if let index, !records[index].hasSignedIn, (try? tokens.token(for: records[index].id) == nil) == true {
             replaced = records[index].id
             next = records
             next[index] = record
@@ -283,6 +290,7 @@ public final class SessionStore {
         records[index].account = record.account
         records[index].passkeyPageSince = record.passkeyPageSince
         records[index].credential = record.credential
+        records[index].hasSignedIn = record.hasSignedIn
         save()
     }
 

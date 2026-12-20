@@ -340,7 +340,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await quiet.deliver(["id": sends.last!["id"]!, "result": ["message_id": "300"]])
         await eventually("the second sent") { session.outbox.last?.sentID == LogID("300") }
 
-        session.retry(session.outbox[0].id)
+        try session.retry(session.outbox[0].id)
         await eventually("asked again") { await posts().count == ServerSession.unansweredTries + 2 }
         let retried = await posts().last
         XCTAssertEqual(retried, first, "it may have gone through, so Retry asks as the same request")
@@ -413,6 +413,59 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertFalse(session.outboxUnreadable)
     }
 
+    func testARetryOrATimedMuteGoesOnlyAsThisDeviceSavedIt() async throws {
+        try session.post("refused", in: "general")
+        let first = await frames(after: 2, on: socket, expecting: 1)[0]
+        await socket.deliver(["id": first["id"]!, "error": ["code": -32001, "message": "Not now"]])
+        await eventually("refused") { session.outbox.first?.isFailed == true }
+        lockOutbox(file: true)
+        XCTAssertThrowsError(try session.retry(session.outbox[0].id))
+        try await Task.sleep(for: .milliseconds(200))
+        var sent = await socket.sentLog.count
+        XCTAssertEqual(sent, 3, "a Retry whose new request id this device couldn't save doesn't go")
+        XCTAssertEqual(session.words(for: session.outbox[0]), "Not sent. Not now Not retried: this device couldn’t save the change.")
+
+        await goAway()
+        lockOutbox(false)
+        try await session.setMute("random", .at(now.addingTimeInterval(3600)))
+        lockOutbox(file: true)
+        let next = try await comeBack()
+        try await Task.sleep(for: .milliseconds(200))
+        sent = await next.sentLog.count
+        XCTAssertEqual(sent, 2, "nor a timed mute, whose seconds would be other at the next launch")
+        await session.stop()
+
+        lockOutbox(false)
+        makeQueueSession()
+        let again = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signIn(again)
+        try session.retry(session.outbox[0].id)
+        let retried = await frames(after: 2, on: again, expecting: 1)[0]
+        XCTAssertNotEqual(retried["id"], first["id"], "a refused one asks again as a new request")
+        let file = try String(decoding: Data(contentsOf: outboxURL), as: UTF8.self)
+        XCTAssertTrue(file.contains(retried["id"]!.stringValue!), "saved before it went")
+    }
+
+    func testAnOutboxWithAnActionThatCannotBeReadIsSetAsideWhole() async throws {
+        await session.stop()
+        let folder = outboxURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let earlier = outboxURL.deletingPathExtension().appendingPathExtension("unreadable.json")
+        try Data("earlier".utf8).write(to: earlier)
+        let mixed = Data(#"{"version":2,"actions":[{"id":"q-1","request_id":"q-1","queued_at":1797000000,"kind":"join","room_id":"lobby"},{"id":"q-2","request_id":"q-2","queued_at":1797000000,"kind":"message"}]}"#.utf8)
+        try mixed.write(to: outboxURL)
+        makeQueueSession()
+        XCTAssertEqual(session.outbox, [], "no half of a queue goes")
+        XCTAssertTrue(session.outboxUnreadable)
+        let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("unreadable") }
+        XCTAssertEqual(aside.count, 2, "the one set aside before is kept too: \(aside)")
+        XCTAssertEqual(try Data(contentsOf: earlier), Data("earlier".utf8))
+        await session.signOut()
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertEqual(left, [], "signing out deletes every one")
+    }
+
     func testADiscardTheDeviceCannotSaveKeepsTheRowAndSaysSo() async throws {
         await goAway()
         try await session.setPause(.untilChanged)
@@ -448,11 +501,11 @@ final class OfflineQueueTests: ScriptedSessionCase {
         let afterSignIn = await next.sentLog.count
         XCTAssertEqual(afterSignIn, 2, "only the sign-in and the room list went")
 
-        session.retry("q-mute")
+        try session.retry("q-mute")
         let mute = await frames(after: 2, on: next, expecting: 1)[0]
         XCTAssertNotEqual(mute["id"], "q-mute", "a refused one asks again as a new request")
         await answer(mute, on: next)
-        session.retry("q-join")
+        try session.retry("q-join")
         let join = await frames(after: 3, on: next, expecting: 1)[0]
         XCTAssertEqual(join["id"], "q-join", "one that may have gone through asks as itself (§1.2)")
         XCTAssertEqual(join["params"], ["room_id": "lobby"])

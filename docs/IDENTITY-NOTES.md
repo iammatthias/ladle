@@ -73,7 +73,13 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   token at the new address. Nothing it saved says which records were edited, so a record without
   `ServerRecord.credential` loses its token at load and its sign-in screen says "The update signed
   you out of this account." A session presents a saved token only for a record settled as
-  `fromURL`, so a token the Keychain won't delete is never sent either (`UpdateSignOutTests`).
+  `fromURL`, so a token the Keychain won't delete is never sent either. What else a session sends
+  on its own once signed in goes with the token: read positions (sent as cursors) and kept history
+  (whose rooms catch up). Drafts and room order stay, since nothing sends them unasked
+  (`UpdateSignOutTests`).
+- "Never signed in" is a saved fact, `ServerRecord.hasSignedIn`, never read off a missing account
+  and token: a record signed out keeping its history has neither, and still keeps its place when
+  its address changes. Records saved before the field are taken to have signed in.
 - Additions (§4.11.1, §4.11.3, §4.12.4, `ServerSession+SignInWays.swift`,
   `ServerSession+Authorization.swift`): Add Email proposes on the signed-in connection, which
   alone takes the code; an Add row for each of the server's external ways begins there and

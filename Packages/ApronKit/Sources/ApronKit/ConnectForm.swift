@@ -172,7 +172,9 @@ public struct ConnectForm: Sendable {
     public func pastedLink(pendingEmail: String?) -> PastedLink? {
         switch method {
         case .token:
-            if let receivedLink, receivedToken == token { return .link(receivedLink) }
+            // The token is read trimmed (`TokenPayload`), so it is compared trimmed: a space
+            // typed after it doesn't free it from the server its link named.
+            if let receivedLink, receivedToken == token.trimmingCharacters(in: .whitespacesAndNewlines) { return .link(receivedLink) }
             return Self.pasted(token)
         case .email:
             return pendingEmail == nil ? nil : Self.pasted(code)

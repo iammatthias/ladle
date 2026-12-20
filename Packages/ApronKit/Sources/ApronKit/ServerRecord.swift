@@ -24,6 +24,10 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
     public var passkeyPageSince: Date?
     /// Where a token saved under `id` may have come from.
     public var credential: Credential = .fromURL
+    /// Whether an account ever signed in here: one that did keeps what it kept after signing out,
+    /// so a new address never replaces it (`SessionStore.save`). A record saved before this field
+    /// is taken to have.
+    public var hasSignedIn: Bool
 
     /// Build 278 kept a record's id, and so its token, when its address was edited, and presented
     /// that token at the new address. A record without this field was saved by it or earlier.
@@ -72,6 +76,7 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
         self.origin = origin ?? Self.defaultOrigin(for: url)
         self.rpID = rpID
         self.account = account
+        hasSignedIn = account != nil
     }
 
     public init(from decoder: any Decoder) throws {
@@ -84,6 +89,7 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
         account = try container.decodeIfPresent(Account.self, forKey: .account)
         passkeyPageSince = try container.decodeIfPresent(Date.self, forKey: .passkeyPageSince)
         credential = try container.decodeIfPresent(Credential.self, forKey: .credential) ?? .unproven
+        hasSignedIn = try container.decodeIfPresent(Bool.self, forKey: .hasSignedIn) ?? true
     }
 
     public static func defaultLabel(for url: URL) -> String {
