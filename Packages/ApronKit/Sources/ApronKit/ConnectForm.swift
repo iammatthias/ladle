@@ -43,7 +43,7 @@ public struct ConnectForm: Sendable {
     /// Typed or pasted. A pasted sign-in link fills the form in (`accept(_:)`).
     public var token = "" {
         didSet {
-            if token.contains("token=") { accept(token) } else if !token.isEmpty { otherServer = nil }
+            if case .link? = SignInText(token) { accept(token) } else if !token.isEmpty { otherServer = nil }
         }
     }
     public var email = ""
@@ -172,13 +172,20 @@ public struct ConnectForm: Sendable {
     public func pastedLink(pendingEmail: String?) -> PastedLink? {
         switch method {
         case .token:
-            guard let receivedLink, receivedToken == token else { return nil }
-            return .link(receivedLink)
+            if let receivedLink, receivedToken == token { return .link(receivedLink) }
+            return Self.pasted(token)
         case .email:
-            guard pendingEmail != nil, code.contains("token=") else { return nil }
-            return ApronLink(code.trimmingCharacters(in: .whitespacesAndNewlines)).map(PastedLink.link) ?? .unreadable
+            return pendingEmail == nil ? nil : Self.pasted(code)
         case .passkey, .external, .guest:
             return nil
+        }
+    }
+
+    private static func pasted(_ text: String) -> PastedLink? {
+        switch SignInText(text) {
+        case .link(let link)?: .link(link)
+        case .unreadableLink?: .unreadable
+        case .text?, nil: nil
         }
     }
 
@@ -244,26 +251,32 @@ public struct ConnectForm: Sendable {
             return SignIn.isSignUpInvite(payload.token) ? .signUp(invite: payload.token, name: accountName) : .token(payload.token)
         case .email:
             if pendingEmail == nil { return .emailProposal(address: email.trimmingCharacters(in: .whitespaces)) }
-            if code.contains("token=") { return TokenPayload(parsing: code).map { .token($0.token) } }
-            return .emailCode(code.trimmingCharacters(in: .whitespaces))
+            switch SignInText(code) {
+            case .link(let link)?: return link.token.map(SignIn.token)
+            case .unreadableLink?: return nil
+            case .text(let code)?: return .emailCode(code)
+            case nil: return .emailCode("")
+            }
         case .guest:
             return .guest(name: nil)
         }
     }
 
-    /// The server to save: the saved record, or a new one, at `url` with the name and origin
-    /// given, each defaulting from the address when left empty. Adding, a second submit at the
-    /// same address and origin saves the first one's record again, so its session takes the code
-    /// its proposal asked for (§4.11.2); a new address or origin is a new record.
+    /// The server to save: the saved record at its own address, else a new one, at `url` with the
+    /// name and origin given, each defaulting from the address when left empty. A saved record
+    /// given another address is another server, added beside it (`SessionStore.save`). Adding, a
+    /// second submit at the same address and origin saves the first one's record again, so its
+    /// session takes the code its proposal asked for (§4.11.2); a new address or origin is a new
+    /// record.
     public mutating func saved(at url: URL) -> ServerRecord {
         let name = label.trimmingCharacters(in: .whitespaces)
         let trimmedOrigin = origin.trimmingCharacters(in: .whitespaces)
         let origin = trimmedOrigin.isEmpty ? ServerRecord.defaultOrigin(for: url) : trimmedOrigin
-        var saved = record ?? added.flatMap { $0.url == url && $0.origin == origin ? $0 : nil } ?? ServerRecord(url: url)
-        saved.url = url
+        var saved = record.flatMap { $0.url == url ? $0 : nil } ?? added.flatMap { $0.url == url && $0.origin == origin ? $0 : nil }
+            ?? ServerRecord(url: url)
         saved.label = name.isEmpty ? ServerRecord.defaultLabel(for: url) : name
         saved.origin = origin
-        if record == nil { added = saved }
+        if saved.id != record?.id { added = saved }
         return saved
     }
 }
@@ -311,12 +324,12 @@ extension SessionStore {
     /// token goes only to the server the link names (§3.2.1), and a link with the `state` of this
     /// device's proposal continues it, only from the server proposed to (§4.11.2). Any other
     /// link's token is presented as a bearer token, the user having submitted it.
-    public func linkUse(_ link: ApronLink, on record: ServerRecord, now: Date = Date()) -> LinkUse {
+    public func linkUse(_ link: ApronLink, on record: ServerRecord) -> LinkUse {
         guard let server = link.server, link.token != nil else { return .refused(SignInLinkRefused.unreadable) }
         guard server == record.url else {
             return .refused("Ladle didn’t use this sign-in link: it is for \(ServerRecord.defaultLabel(for: server)), not \(ServerRecord.defaultLabel(for: record.url)).")
         }
-        switch LinkRoute(link, records: records, proposal: proposals.find(link.state, now: now)) {
+        switch LinkRoute(link, records: records, proposal: proposals.find(link.state, now: environment.now())) {
         case .proposal(let proposal, let token):
             return proposal.kind == .signIn ? .proposal(proposal, token: token) : .refused(SignInLinkRefused.addition)
         case .dropped(let words):

@@ -95,10 +95,14 @@ final class ConnectFormTests: XCTestCase {
         var form = ConnectForm(record: saved, mayWrite: true, prefill: nil)
         form.label = "  "
         form.origin = ""
-        let record = form.saved(at: URL(string: "wss://home.example/v2")!)
-        XCTAssertEqual([record.label, record.origin, record.url.absoluteString], ["home.example/v2", "https://home.example", "wss://home.example/v2"])
+        let record = form.saved(at: saved.url)
+        XCTAssertEqual([record.label, record.origin], ["home.example/ws", "https://home.example"])
         XCTAssertEqual(record.id, saved.id)
         XCTAssertEqual(record.account?.userID, "sam")
+        let elsewhere = form.saved(at: URL(string: "wss://home.example/v2")!)
+        XCTAssertEqual([elsewhere.label, elsewhere.origin, elsewhere.url.absoluteString], ["home.example/v2", "https://home.example", "wss://home.example/v2"])
+        XCTAssertNotEqual(elsewhere.id, saved.id, "another address is another record")
+        XCTAssertNil(elsewhere.account)
     }
 
     func testAddingAnotherAccountStartsFromTheSavedServersAddressNameAndOrigin() {

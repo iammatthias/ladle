@@ -370,10 +370,12 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(session.outbox.count, 1)
     }
 
-    func testAnActionDoneWhileOthersWaitDoesNotComeBackWhenOnlyTheFileItselfCanBeWritten() async throws {
+    func testAWriteTheDeviceRefusesLeavesTheLastSavedQueueWholeAndWhatWentGoesAgainAsItself() async throws {
         await goAway()
         try await session.setPause(.untilChanged)
         try await session.setMute("random", .untilChanged)
+        let saved = try Data(contentsOf: outboxURL)
+        let queued = session.outbox
         lockOutbox()
         let next = try await comeBack()
         let pause = await frames(after: 2, on: next, expecting: 1)[0]
@@ -382,10 +384,75 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await next.deliver(["id": mute["id"]!, "error": ["code": -32001, "message": "Not now"]])
         await eventually("refused") { session.outbox.first?.isFailed == true }
         await session.stop()
+        XCTAssertEqual(try Data(contentsOf: outboxURL), saved, "the file is the last whole save, never one written over in place")
 
+        lockOutbox(false)
         makeQueueSession()
-        XCTAssertEqual(session.outbox.map(\.kind), [.mute("random", .untilChanged)], "what went is not sent again")
-        XCTAssertEqual(session.outbox.map(\.isFailed), [true])
+        XCTAssertEqual(session.outbox, queued, "read back as last saved")
+        let again = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signIn(again)
+        let first = await frames(after: 2, on: again, expecting: 1)[0]
+        XCTAssertEqual(first, pause, "what went goes again as the same request, which the server can tell (§1.2)")
+    }
+
+    func testAnOutboxThatCannotBeReadIsSetAsideAndSaid() async throws {
+        await session.stop()
+        let torn = Data(#"{"version":2,"actions":[{"id":"q-1","kind":"mess"#.utf8)
+        try FileManager.default.createDirectory(at: outboxURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try torn.write(to: outboxURL)
+        makeQueueSession()
+        XCTAssertEqual(session.outbox, [])
+        XCTAssertTrue(session.outboxUnreadable, "said, not read as an empty queue")
+        let aside = outboxURL.deletingPathExtension().appendingPathExtension("unreadable.json")
+        XCTAssertEqual(try Data(contentsOf: aside), torn, "kept as it was")
+        try session.post("after", in: "general")
+        XCTAssertEqual(try Data(contentsOf: aside), torn, "a later save leaves it")
+    }
+
+    func testADiscardTheDeviceCannotSaveKeepsTheRowAndSaysSo() async throws {
+        await goAway()
+        try await session.setPause(.untilChanged)
+        let id = session.outbox[0].id
+        lockOutbox(file: true)
+        XCTAssertThrowsError(try session.discard(id)) { XCTAssertEqual(errorText($0), "This device couldn’t save it to send later.") }
+        XCTAssertEqual(session.outbox.map(\.id), [id], "the row stays while the file still holds it")
+        XCTAssertEqual(session.words(for: session.outbox[0]), "Pauses once reconnected Not discarded: this device couldn’t save the change.")
+        await session.stop()
+        lockOutbox(false)
+        makeQueueSession()
+        XCTAssertEqual(session.outbox.map(\.id), [id], "and it is what the next launch reads")
+    }
+
+    /// `Outbox/<id>.json` as a55c044's `OutboxFile.write` wrote it, before the file had a
+    /// version: a message's raw composer text, a refused mute with the params it went with, and a
+    /// join taken to go.
+    private let unversionedOutbox = #"{"actions":[{"id":"q-slash","kind":"message","links":[],"mentions":[],"queued_at":1797000000.0,"request_id":"q-slash","room_id":"general","text":"//slash","user_id":"ada"},{"failed":"Not now","id":"q-mute","kind":"mute","queued_at":1797000000.0,"request_id":"q-mute","room_id":"random","sent_params":{"mute":true,"room_id":"random"},"until":true,"user_id":"ada"},{"id":"q-join","kind":"join","queued_at":1797000000.0,"request_id":"q-join","room_id":"lobby","sent_params":{"room_id":"lobby"},"user_id":"ada"}]}"#
+
+    func testAnOutboxFromBeforeTheFileHadAVersionWaitsForYou() async throws {
+        await session.stop()
+        try FileManager.default.createDirectory(at: outboxURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(unversionedOutbox.utf8).write(to: outboxURL)
+        makeQueueSession()
+        XCTAssertEqual(session.outbox.map(\.id), ["q-slash", "q-mute", "q-join"])
+        XCTAssertEqual(session.outbox.map { session.words(for: $0) },
+                       ["Not sent. Queued by an earlier version of Ladle.", "Not changed. Not now", "Not joined. Queued by an earlier version of Ladle."],
+                       "nothing goes until you choose")
+        let next = queueTransport(capabilities: capabilities)
+        session.start()
+        try await signIn(next)
+        try await Task.sleep(for: .milliseconds(100))
+        let afterSignIn = await next.sentLog.count
+        XCTAssertEqual(afterSignIn, 2, "only the sign-in and the room list went")
+
+        session.retry("q-mute")
+        let mute = await frames(after: 2, on: next, expecting: 1)[0]
+        XCTAssertNotEqual(mute["id"], "q-mute", "a refused one asks again as a new request")
+        await answer(mute, on: next)
+        session.retry("q-join")
+        let join = await frames(after: 3, on: next, expecting: 1)[0]
+        XCTAssertEqual(join["id"], "q-join", "one that may have gone through asks as itself (§1.2)")
+        XCTAssertEqual(join["params"], ["room_id": "lobby"])
     }
 
     func testAnActionDoneWhoseFileCannotBeDeletedDoesNotComeBackAtTheNextLaunch() async throws {
@@ -413,7 +480,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await eventually("refused") { session.outbox.first?.isFailed == true }
         XCTAssertEqual(session.words(for: session.outbox[0]), "Not changed. Not now Not saved on this device.")
         lockOutbox(false)
-        session.discard(session.outbox[0].id)
+        try session.discard(session.outbox[0].id)
         XCTAssertFalse(FileManager.default.fileExists(atPath: outboxURL.path), "saved again at the next change")
     }
 
@@ -454,7 +521,7 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(session.outbox.map { session.words(for: $0) },
                        ["Not saved. That message was deleted.", "Not joined. That room is invite only"])
         XCTAssertEqual(session.queuedRoomActions("closed").count, 1, "the failure shows where it happened")
-        session.discard(session.outbox[0].id)
+        try session.discard(session.outbox[0].id)
         XCTAssertEqual(session.outbox.count, 1)
     }
 

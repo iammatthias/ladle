@@ -2494,7 +2494,7 @@ final class ServerSessionTests: XCTestCase {
         _ = await frame(socket, 2)
         await socket.deliver(["id": "q-c3", "error": ["code": -32003, "message": "Too large"]])
         await eventually("failed") { session.outbox.first?.state == .failed("Too long for this server.") }
-        session.discard(session.outbox[0].id)
+        try session.discard(session.outbox[0].id)
         XCTAssertTrue(session.outbox.isEmpty)
     }
 

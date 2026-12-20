@@ -142,6 +142,34 @@ public struct TokenPayload: Hashable, Sendable {
     }
 }
 
+/// Text given where a credential goes, read once, as `ApronLink` reads it: keys are decoded, so
+/// no literal such as `token=` decides it. A link's token goes only through the checks on the
+/// server it names, and text that looks like a link but isn't one Ladle reads goes nowhere.
+public enum SignInText: Hashable, Sendable {
+    case text(String)
+    case link(ApronLink)
+    case unreadableLink
+
+    /// Nil for blank text.
+    public init?(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if let link = ApronLink(text) {
+            self = link.token == nil ? .unreadableLink : .link(link)
+            return
+        }
+        let lowered = text.lowercased()
+        let linkLike = lowered.hasPrefix("apron:") || lowered.hasPrefix("https://") || lowered.hasPrefix("http://")
+            || lowered.contains("link.apron.chat") || (lowered.removingPercentEncoding ?? lowered).contains("token=")
+        self = linkLike ? .unreadableLink : .text(text)
+    }
+
+    public var isLink: Bool {
+        if case .text = self { return false }
+        return true
+    }
+}
+
 /// What a scanned or pasted sign-in fills in on the Connect sheet, which never signs in by itself
 /// (link.apron.chat SPEC §6). `signingInTo` is the saved server the sheet signs in to, or nil
 /// when it adds one; a link may name a new server only then.

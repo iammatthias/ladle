@@ -3,9 +3,10 @@ import Foundation
 import Synchronization
 import XCTest
 
-/// A saved record moved to another address is another server (§3.2.1): nothing the old address
-/// gave it, its token, queued actions or kept history, reaches the new one, even when the old
-/// token can't be deleted or the app stops between the steps of the move.
+/// A saved record given another address is another server (§3.2.1), as apron-web keeps what it
+/// kept for each address: the new address is a new record, and the old one keeps its token,
+/// queued actions and kept history, none of which reaches the new one. Nothing changes until
+/// `servers.json` says so.
 @MainActor
 final class AddressChangeTests: XCTestCase {
     private let a = URL(string: "wss://a.example/ws")!
@@ -26,6 +27,7 @@ final class AddressChangeTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        lockDirectory(false)
         for store in stores { for record in store.records { await store.session(for: record.id)?.stop() } }
         try? FileManager.default.removeItem(at: directory)
     }
@@ -98,43 +100,24 @@ final class AddressChangeTests: XCTestCase {
         await socket.deliver(["id": try XCTUnwrap(JSONValue(parsing: sent[1])["id"]), "result": ["joined": []]])
     }
 
-    func testAMoveWhoseOldTokenCannotBeDeletedChangesNothing() async throws {
-        let store = try makeStore()
-        let atA = try XCTUnwrap(store.session(for: id))
-        await eventually("connecting to A") { made.list.withLock { !$0.isEmpty } }
-        tokens.refusesDeletes = true
-        let failed: Bool
-        do { _ = try await store.save(moved(store)); failed = false } catch { failed = true }
-        XCTAssertTrue(failed, "the move says it failed")
-        XCTAssertEqual(store.records.map(\.url), [a])
-        XCTAssertEqual(try ServerStore(directory: directory).load().map(\.url), [a], "servers.json still names A")
-        XCTAssertEqual(try tokens.token(for: id), "tok-a")
-        XCTAssertTrue(store.session(for: id) === atA, "A's session goes on")
-        XCTAssertEqual(atA.status, .connecting)
-        XCTAssertEqual(atA.outbox.count, 1, "A's queue still waits for A")
-        await quit(store)
-
-        let relaunched = try makeStore()
-        XCTAssertEqual(relaunched.records.map(\.url), [a])
-        try await Task.sleep(for: .milliseconds(200))
-        let sent = await sentToB
-        XCTAssertFalse(sent.contains { $0.contains("tok-a") }, "A's token never goes to B (§3.2.1): \(sent)")
+    /// Makes the folder read-only, so `servers.json` can't be replaced, as on a full device.
+    private func lockDirectory(_ locked: Bool = true) {
+        try? FileManager.default.setAttributes([.posixPermissions: locked ? 0o500 : 0o700], ofItemAtPath: directory.path(percentEncoded: false))
     }
 
-    func testAMovedRecordStartsOverAndNothingAKeptReachesB() async throws {
+    func testANewAddressIsAnotherRecordAndTheOldOneKeepsWhatItHad() async throws {
         let store = try makeStore()
         let session = try await store.save(moved(store))
-        let record = try XCTUnwrap(store.records.first)
-        XCTAssertEqual(store.records.count, 1)
+        XCTAssertEqual(store.records.map(\.url), [a, b])
+        let record = store.records[1]
         XCTAssertNotEqual(record.id, id, "a new address is a new account record")
-        XCTAssertEqual(record.url, b)
         XCTAssertNil(record.account)
         XCTAssertTrue(session === store.session(for: record.id))
-        XCTAssertNil(store.session(for: id))
-        XCTAssertEqual(try ServerStore(directory: directory).load().map(\.id), [record.id])
-        XCTAssertNil(try tokens.token(for: id))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: OutboxFile(directory: directory, id: id).url.path(percentEncoded: false)))
-        XCTAssertNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: id, userID: "ada")))
+        XCTAssertEqual(try ServerStore(directory: directory).load().map(\.id), [id, record.id])
+        XCTAssertEqual(store.records[0].account?.userID, "ada", "A is as it was")
+        XCTAssertEqual(try tokens.token(for: id), "tok-a")
+        XCTAssertEqual(store.session(for: id)?.outbox.count, 1, "A's queue still waits for A")
+        XCTAssertNotNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: id, userID: "ada")))
 
         // The same person signs in at B: none of what was queued for A, or kept of A, shows or goes.
         await eventually("greeted at B") { session.status == .signedOut }
@@ -144,31 +127,56 @@ final class AddressChangeTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         var sent = await sentToB
         XCTAssertEqual(sent.count, 2, "only the auth and the room list: \(sent)")
-        XCTAssertFalse(sent.contains { $0.contains("secret from A") })
+        XCTAssertFalse(sent.contains { $0.contains("tok-a") || $0.contains("secret from A") })
         XCTAssertEqual(session.outbox, [])
         XCTAssertEqual(session.store.messages(in: "secret"), [])
         XCTAssertEqual(try tokens.token(for: record.id), "tok-b")
         await quit(store)
 
-        // The app stopped after servers.json was written but before A's things were deleted.
-        try plantWhatAKept()
         let before = madeToB
         let relaunched = try makeStore()
-        XCTAssertEqual(relaunched.records.map(\.id), [record.id])
+        XCTAssertEqual(relaunched.records.map(\.id), [id, record.id])
         let again = try XCTUnwrap(relaunched.session(for: record.id))
         try await answerSignIn(after: before)
         await eventually("signed in at B again") { again.status == .signedIn }
         try await Task.sleep(for: .milliseconds(200))
         sent = await sentToB
-        XCTAssertFalse(sent.contains { $0.contains("tok-a") }, "A's token never goes to B: \(sent)")
-        XCTAssertFalse(sent.contains { $0.contains("secret from A") })
-        XCTAssertEqual(again.outbox, [])
-        XCTAssertEqual(again.store.messages(in: "secret"), [])
-        await eventually("what the old record left is swept at load") {
-            !FileManager.default.fileExists(atPath: OutboxFile(directory: self.directory, id: self.id).url.path(percentEncoded: false))
-                && FileHistoryFiles(directory: self.directory).read(KeptAccount(server: self.id, userID: "ada")) == nil
-                && (try? self.tokens.token(for: self.id)) == nil
-        }
+        XCTAssertFalse(sent.contains { $0.contains("tok-a") || $0.contains("secret from A") }, "\(sent)")
+        XCTAssertEqual(try tokens.token(for: id), "tok-a", "A keeps its sign-in")
+    }
+
+    func testAServerListTheDeviceCannotSaveChangesNothing() async throws {
+        let store = try makeStore()
+        let atA = try XCTUnwrap(store.session(for: id))
+        lockDirectory()
+        do {
+            _ = try await store.save(moved(store))
+            XCTFail("the save says it failed")
+        } catch {}
+        XCTAssertEqual(store.records.map(\.url), [a])
+        XCTAssertEqual(store.sessions.count, 1, "no session for an address the list doesn't hold")
+        XCTAssertEqual(madeToB, 0, "B is never reached")
+
+        var renamed = store.records[0]
+        renamed.label = "Home"
+        do {
+            _ = try await store.save(renamed)
+            XCTFail("a rename says it failed too")
+        } catch {}
+        XCTAssertNotEqual(atA.record.label, "Home")
+        XCTAssertNotEqual(try ServerStore(directory: directory).load().first?.label, "Home")
+
+        await store.remove(id)
+        XCTAssertEqual(store.records.map(\.id), [id], "a removal the list can't save removes nothing")
+        XCTAssertNotNil(store.saveError)
+        XCTAssertEqual(try tokens.token(for: id), "tok-a")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: OutboxFile(directory: directory, id: id).url.path(percentEncoded: false)))
+        await quit(store)
+
+        lockDirectory(false)
+        let relaunched = try makeStore()
+        XCTAssertEqual(relaunched.records.map(\.url), [a])
+        XCTAssertEqual(relaunched.session(for: id)?.outbox.count, 1)
     }
 
     func testANewNameOrOriginKeepsTheRecordItsTokenAndWhatItKept() async throws {
@@ -187,15 +195,15 @@ final class AddressChangeTests: XCTestCase {
         XCTAssertNotNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: id, userID: "ada")))
     }
 
-    func testSavingTheSheetsOldCopyAgainKeepsTheMovedRecord() async throws {
+    func testTheSheetSavesTheNewAddressOnceHoweverOftenItConnects() async throws {
         let store = try makeStore()
-        let stale = moved(store)
-        let first = try await store.save(stale)
-        let second = try await store.save(stale)
-        XCTAssertTrue(first === second, "a second Connect from the same sheet goes to the moved record")
-        XCTAssertEqual(store.records.count, 1)
-        XCTAssertFalse(store.records.contains { $0.id == id }, "the old id never comes back at B")
-        XCTAssertNil(try tokens.token(for: id))
+        var form = ConnectForm(record: store.records[0], mayWrite: true, prefill: nil)
+        form.address = b.absoluteString
+        let first = try await store.save(form.saved(at: b))
+        let second = try await store.save(form.saved(at: b))
+        XCTAssertTrue(first === second, "a second Connect from the same sheet, as the code after Send Code, goes to the record it added")
+        XCTAssertEqual(store.records.map(\.url), [a, b])
+        XCTAssertEqual(try tokens.token(for: id), "tok-a")
     }
 }
 

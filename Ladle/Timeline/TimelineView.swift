@@ -952,11 +952,11 @@ struct TimelineView: View {
     private func actions(for pending: QueuedAction) -> some View {
         switch pending.state {
         case .sending:
-            Button("Cancel Sending", systemImage: "xmark.circle", role: .destructive) { session.discard(pending.id) }
+            Button("Cancel Sending", systemImage: "xmark.circle", role: .destructive) { try? session.discard(pending.id) }
                 .disabled(pending.id == session.inFlightAction)
         case .failed:
             Button("Retry", systemImage: "arrow.clockwise") { session.retry(pending.id) }
-            Button("Discard", systemImage: "trash", role: .destructive) { session.discard(pending.id) }
+            Button("Discard", systemImage: "trash", role: .destructive) { try? session.discard(pending.id) }
         case .sent:
             EmptyView()
         }

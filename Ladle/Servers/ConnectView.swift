@@ -405,7 +405,7 @@ struct ConnectView: View {
             do {
                 session = try await store.save(record)
             } catch {
-                self.error = "Couldn’t delete the sign-in saved for the old address, so the server wasn’t changed. Try again."
+                self.error = "This device couldn’t save your server list, so nothing changed. Try again."
                 return
             }
             self.session = session

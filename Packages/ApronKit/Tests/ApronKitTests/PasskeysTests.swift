@@ -141,7 +141,8 @@ final class PasskeysTests: XCTestCase {
 
 final class SignInLinksTests: XCTestCase {
     private let home = ServerRecord(id: UUID(uuidString: "6C61646C-0000-4000-8000-000000000001")!, url: URL(string: "wss://home.example/ws")!)
-    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    /// In the past, so anything reading the real clock instead of this one finds every proposal expired.
+    private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
     func testTheLinkDialogWarnsAndOffersToAddWhereSignedIn() {
         let add = SignInLinkPrompt(host: "home.example", addAs: "Ada", keptSession: false)
@@ -180,13 +181,13 @@ final class SignInLinksTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let proposal = Proposal(kind: .addition, server: home.id, state: "q8Rz", email: "ada@example.com", account: "ada",
                                 expires: now.addingTimeInterval(Proposals.lifetime))
-        Proposals(directory: directory).remember(proposal, now: now)
-        let reread = Proposals(directory: directory)
+        Proposals(directory: directory, now: now).remember(proposal, now: now)
+        let reread = Proposals(directory: directory, now: now)
         XCTAssertEqual(reread.find("q8Rz", now: now.addingTimeInterval(3599)), proposal)
         XCTAssertNil(reread.find("q8Rz", now: now.addingTimeInterval(3601)))
         XCTAssertNil(reread.find(nil, now: now))
         reread.forget("q8Rz")
-        XCTAssertNil(Proposals(directory: directory).find("q8Rz", now: now))
+        XCTAssertNil(Proposals(directory: directory, now: now).find("q8Rz", now: now))
     }
 
     @MainActor

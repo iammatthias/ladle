@@ -155,6 +155,8 @@ extension ServerSession {
     /// Approves the open addition with its code, on the connection that proposed it (§4.11.3). A
     /// wrong code leaves it open to try again.
     public func approveAddition(code: String) async throws {
+        // apron-web sends whatever is typed; a link's token goes only through the link's checks.
+        if SignInText(code)?.isLink == true { throw PasskeyError.failed("That’s a link, not a code. Open the link from the email, or type its code here.") }
         guard let pending = pendingAddition, pending.connection == connectionNumber else { throw Failure.noAddition }
         let result = try await request("auth", ["scheme": "email", "token": .string(code.trimmingCharacters(in: .whitespacesAndNewlines))])
         try saveRotatedToken(from: result)

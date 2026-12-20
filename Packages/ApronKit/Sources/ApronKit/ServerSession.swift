@@ -312,7 +312,7 @@ public final class ServerSession {
     public var accountAvatarURL: URL? { you.flatMap { avatarURL(of: $0.userID) } }
 
     /// Whether a token is saved for this server, which the next connection resumes with.
-    var hasSavedToken: Bool { ((try? tokens.token(for: record.id)) ?? nil) != nil }
+    var hasSavedToken: Bool { record.credential == .fromURL && ((try? tokens.token(for: record.id)) ?? nil) != nil }
 
     /// Whether this account signed in with scheme `guest`.
     public var isGuest: Bool { record.account?.scheme == "guest" }
@@ -353,7 +353,16 @@ public final class ServerSession {
                 outboxFile: OutboxFile? = nil, environment: Environment = .live) {
         self.record = record
         self.outboxFile = outboxFile
-        outbox = outboxFile?.read() ?? []
+        if record.credential == .signInAgain {
+            signInNeeded = Self.signedOutByUpdate
+            heldAccount = record.account
+        }
+        do {
+            outbox = try outboxFile?.read() ?? []
+        } catch {
+            outboxFile?.setAside()
+            outboxUnreadable = true
+        }
         self.receiptSettings = receiptSettings
         self.linkPreviews = linkPreviews ?? DraftLinkPreviews(fetch: environment.fetchLinkSite, now: environment.now)
         self.mediaSettings = mediaSettings
@@ -408,7 +417,7 @@ public final class ServerSession {
     }
 
     /// Replaces the record; a changed origin reconnects, also after a refused upgrade. The
-    /// address never changes: a new one is a new record (`SessionStore.update`).
+    /// address never changes: a new one is a new record (`SessionStore.save`).
     public func update(_ newRecord: ServerRecord) async {
         precondition(newRecord.id == record.id && newRecord.url == record.url, "a new address is a new record")
         let reconnect = newRecord.origin != record.origin
@@ -470,7 +479,7 @@ public final class ServerSession {
                 let resumes = resumesSavedToken
                 resumesSavedToken = true
                 await restoring?.value
-                if resumes, let token = try? tokens.token(for: record.id) {
+                if resumes, record.credential == .fromURL, let token = try? tokens.token(for: record.id) {
                     minimumDelay = await resume(with: token, on: connection) ?? .zero
                 } else {
                     status = .signedOut
@@ -742,7 +751,7 @@ public final class ServerSession {
         pendingProposalState = nil
         signInNeeded = nil
         heldAccount = nil
-        setAccount(ServerRecord.Account(userID: identity.userID, name: identity.json["name"]?.stringValue, scheme: method, added: added))
+        setAccount(ServerRecord.Account(userID: identity.userID, name: identity.json["name"]?.stringValue, scheme: method, added: added), signedIn: true)
         status = .signedIn
         // A welcome speaks to whoever connected; an account signed in by a code, or given a token
         // of its own, is past it (apron-web's `dropWelcomes`).
@@ -840,11 +849,17 @@ public final class ServerSession {
         setAccount(account)
     }
 
-    private func setAccount(_ account: ServerRecord.Account?) {
-        guard record.account != account else { return }
+    /// Records who is signed in; `signedIn` with a sign-in here, whose token came from `url`.
+    private func setAccount(_ account: ServerRecord.Account?, signedIn: Bool = false) {
+        let credential = signedIn ? .fromURL : record.credential
+        guard record.account != account || record.credential != credential else { return }
         record.account = account
+        record.credential = credential
         onRecordChange?(record)
     }
+
+    /// Why a record build 278 saved is signed out (`SessionStore.load`).
+    static let signedOutByUpdate = "The update signed you out of this account."
 
     /// Keeps since when a passkey sign-in has worked on the server's page here, or forgets it.
     func rememberPasskeyPage(since: Date?) {
@@ -1579,6 +1594,10 @@ public final class ServerSession {
     /// The outbox's last save failed, so what waits may not outlive this launch. Each change, and
     /// `stop`, tries again.
     public internal(set) var outboxNotKept = false
+    /// The outbox file was there but couldn't be read, so it was set aside unsent (`OutboxFile.read`).
+    public internal(set) var outboxUnreadable = false
+    /// The action whose Discard the device couldn't save, until the outbox is next saved.
+    public internal(set) var undiscarded: String?
     @ObservationIgnored var drainingOutbox = false
     /// The queued action whose request awaits its result: for a message, the one an echo from you can be.
     @ObservationIgnored var inFlight: String?

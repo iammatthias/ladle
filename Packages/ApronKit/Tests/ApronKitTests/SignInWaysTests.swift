@@ -570,6 +570,35 @@ final class SignInWaysTests: XCTestCase {
         XCTAssertEqual(session.status, .signedIn)
     }
 
+    func testALinkPastedAsAnAdditionsCodeIsNotSentAsOne() async throws {
+        session.start()
+        let socket = await transport(0)
+        await eventually("signed out") { session.status == .signedOut }
+        let signIn = Task { try await session.signIn(.token("apron_invite_x")) }
+        _ = await frames(socket, count: 2)
+        await socket.deliver(["id": "c1", "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await socket.deliver(["id": "c2", "result": ["joined": []]])
+        _ = try await signIn.value
+        let propose = Task { try await session.proposeEmailAddition("ada@example.com") }
+        _ = await frames(socket, count: 3)
+        await socket.deliver(["id": "c3", "result": [:]])
+        try await propose.value
+
+        for pasted in ["https://link.apron.chat/#server=wss://other.example/ws&token=TOKB", "https://link.apron.chat/#server=wss://other.example/ws&%74oken=TOKB",
+                       "apron:?server=wss://other.example/ws&token=TOKB"] {
+            do {
+                try await session.approveAddition(code: pasted)
+                XCTFail("\(pasted) went as a code")
+            } catch {
+                XCTAssertEqual(errorText(error), "That’s a link, not a code. Open the link from the email, or type its code here.")
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let all = await socket.sentLog
+        XCTAssertFalse(all.contains { $0.contains("TOKB") }, "the link's token goes nowhere it doesn't name")
+        XCTAssertNotNil(session.pendingAddition, "the addition is still open for its code")
+    }
+
     func testAnEmailLinkAddedToAnAccountSavesARotatedTokenAndKeepsTheSavedOneOtherwise() async throws {
         session.start()
         let socket = await transport(0)

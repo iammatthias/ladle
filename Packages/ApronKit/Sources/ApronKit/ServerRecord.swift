@@ -22,6 +22,19 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
     /// When a passkey sign-in first worked on the server's passkey page here (§4.10.1), so the
     /// next one goes straight there (`ServerSession.passkeyPageRemembered`).
     public var passkeyPageSince: Date?
+    /// Where a token saved under `id` may have come from.
+    public var credential: Credential = .fromURL
+
+    /// Build 278 kept a record's id, and so its token, when its address was edited, and presented
+    /// that token at the new address. A record without this field was saved by it or earlier.
+    public enum Credential: String, Codable, Hashable, Sendable {
+        /// Saved by build 278 or earlier; `SessionStore.load` settles it before any session starts.
+        case unproven
+        /// Its unproven token was deleted on update: the sign-in screen says why, until a sign-in.
+        case signInAgain
+        /// Any token under `id` came from `url`.
+        case fromURL
+    }
 
     public struct Account: Codable, Hashable, Sendable {
         public var userID: String
@@ -70,6 +83,7 @@ public struct ServerRecord: Codable, Hashable, Identifiable, Sendable {
         rpID = try container.decodeIfPresent(String.self, forKey: .rpID)
         account = try container.decodeIfPresent(Account.self, forKey: .account)
         passkeyPageSince = try container.decodeIfPresent(Date.self, forKey: .passkeyPageSince)
+        credential = try container.decodeIfPresent(Credential.self, forKey: .credential) ?? .unproven
     }
 
     public static func defaultLabel(for url: URL) -> String {

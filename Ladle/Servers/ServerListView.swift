@@ -14,8 +14,9 @@ struct ServerListView: View {
 
     var body: some View {
         List {
-            if let problem = loadError ?? store.saveError {
-                Callout(title: loadError != nil ? "Your saved servers could not be read" : "Your server list could not be saved") { Text(problem) }
+            if let problem = loadError ?? store.saveError ?? store.outboxProblem {
+                Callout(title: loadError != nil ? "Your saved servers could not be read"
+                            : store.saveError != nil ? "Your server list could not be saved" : "Some unsent actions could not be read") { Text(problem) }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }

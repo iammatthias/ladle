@@ -47,7 +47,7 @@ public final class SessionStore {
     private let serverStore: ServerStore?
     private let tokens: any TokenStore
     private let positions: any ReadPositionStore
-    private let environment: ServerSession.Environment
+    let environment: ServerSession.Environment
 
     /// `serverStore` nil keeps the list, the read positions, the reminders and the drafts in memory
     /// only. A kept store sweeps staged files no draft holds.
@@ -67,7 +67,7 @@ public final class SessionStore {
         hiddenDescriptions = HiddenDescriptions(directory: serverStore?.directory)
         roomEdits = RoomEditDrafts(directory: serverStore?.directory)
         addedRooms = AddedRooms(directory: serverStore?.directory)
-        proposals = Proposals(directory: serverStore?.directory)
+        proposals = Proposals(directory: serverStore?.directory, now: environment.now())
         roomArrangement = RoomArrangement(directory: serverStore?.directory)
         seenReactions = SeenReactions(directory: serverStore?.directory)
         if let directory = serverStore?.directory {
@@ -89,13 +89,25 @@ public final class SessionStore {
         }
     }
 
-    /// Loads the saved servers and starts a session for each.
+    /// Loads the saved servers and starts a session for each. A record build 278 saved, whose
+    /// token may be another address's (`ServerRecord.Credential`), is settled first: one holding a
+    /// token loses it and signs in again; one without has nothing to send.
     public func load() throws {
         guard let serverStore else { return }
-        for record in try serverStore.load() where sessions[record.id] == nil {
+        var loaded = try serverStore.load()
+        let settling = loaded.indices.filter { loaded[$0].credential == .unproven }
+        for index in settling {
+            let id = loaded[index].id
+            // A Keychain that won't say is taken to hold one: the session never presents it.
+            let held = (try? tokens.token(for: id) == nil) != true
+            if held { try? tokens.setToken(nil, for: id) }
+            loaded[index].credential = held ? .signInAgain : .fromURL
+        }
+        for record in loaded where sessions[record.id] == nil {
             records.append(record)
             startSession(for: record)
         }
+        if !settling.isEmpty { save() }
         sweepOrphans(in: serverStore.directory)
     }
 
@@ -115,6 +127,12 @@ public final class SessionStore {
 
     public func session(for id: UUID) -> ServerSession? { sessions[id] }
 
+    /// What the server list says when a saved outbox couldn't be read (`OutboxFile.read`).
+    public var outboxProblem: String? {
+        guard let record = records.first(where: { sessions[$0.id]?.outboxUnreadable == true }) else { return nil }
+        return "What was waiting to send on \(record.label) couldn’t be read, so none of it was sent."
+    }
+
     /// The saved accounts on the server at `url`, in the order saved.
     public func accounts(on url: URL) -> [ServerRecord] { records.filter { $0.url == url } }
 
@@ -129,8 +147,8 @@ public final class SessionStore {
     /// Where a link that reached the app goes (`LinkRoute`): `preferred` is the open record, which
     /// a place link on its server takes when several accounts could; an account whose session
     /// can see the place (`placeCard`) comes before one that can't.
-    public func route(_ link: ApronLink, preferred: UUID?, now: Date = Date()) -> LinkRoute? {
-        LinkRoute(link, records: records, proposal: proposals.find(link.state, now: now), preferred: preferred,
+    public func route(_ link: ApronLink, preferred: UUID?) -> LinkRoute? {
+        LinkRoute(link, records: records, proposal: proposals.find(link.state, now: environment.now()), preferred: preferred,
                   sees: { [sessions] id in sessions[id]?.placeCard(link) != nil })
     }
 
@@ -157,70 +175,49 @@ public final class SessionStore {
         return startSession(for: record)
     }
 
-    /// Adds the server, or saves changes to a saved one, and returns its session. A changed
-    /// address or origin has reconnected by the time this returns, so a sign-in that follows
-    /// never goes to the old one; a changed address is a new record, under the session returned.
-    /// Throws when the old address's token can't be deleted, and then nothing changed.
+    /// Adds the server, or saves changes to a saved one, and returns its session; a changed origin
+    /// has reconnected by the time this returns, so a sign-in that follows never goes to the old
+    /// one. A changed address is another server (§3.2.1): it is added as a new record, and the
+    /// saved one keeps its token and everything kept for it, as apron-web keeps what it kept for
+    /// each address. Throws, changing nothing, when `servers.json` can't be saved.
     @discardableResult
-    public func save(_ record: ServerRecord) async throws -> ServerSession {
-        if let session = try await update(record) { return session }
-        // A sheet's copy of a record that moved and was then removed is a new server here.
-        let added = movedIDs[record.id] == nil ? record : ServerRecord(url: record.url, label: record.label, origin: record.origin)
-        return add(added)
-    }
-
-    /// Saves an edited record and returns its session; a changed origin reconnects. A changed
-    /// address is another server, so the record starts over under a new id (`move`).
-    @discardableResult
-    public func update(_ edited: ServerRecord) async throws -> ServerSession? {
-        let id = movedIDs[edited.id] ?? edited.id
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return nil }
+    public func save(_ edited: ServerRecord) async throws -> ServerSession {
+        guard let index = records.firstIndex(where: { $0.id == edited.id }) else { return try insert(edited) }
         let saved = records[index]
-        if saved.url != edited.url { return try await move(at: index, to: edited) }
-        guard saved.origin != edited.origin || saved.label != edited.label else { return sessions[id] }
+        if saved.url != edited.url { return try insert(ServerRecord(url: edited.url, label: edited.label, origin: edited.origin)) }
+        guard let session = sessions[saved.id] else { return startSession(for: saved) }
+        guard saved.origin != edited.origin || saved.label != edited.label else { return session }
         // A sheet edits a copy taken when it opened; who is signed in, and where passkeys last
         // worked, may have changed since, and the session owns them.
-        var record = edited
-        record.id = id
-        if let live = sessions[id]?.record {
-            record.account = live.account
-            record.passkeyPageSince = live.passkeyPageSince
-        }
-        records[index] = record
-        save()
-        await sessions[id]?.update(record)
-        return sessions[id]
-    }
-
-    /// A token goes only to the address it came from (§3.2.1), and the queued actions, kept
-    /// history and drafts were the old server's. Keyed by a new id, none of it can reach the new
-    /// address, even if the app stops before the old id's files are deleted. The old token goes
-    /// first: if the Keychain refuses, nothing changes. No await comes before the record is
-    /// swapped, so `index` still names it.
-    private func move(at index: Int, to edited: ServerRecord) async throws -> ServerSession {
-        let old = records[index]
-        try tokens.setToken(nil, for: old.id)
-        let record = ServerRecord(url: edited.url, label: edited.label, origin: edited.origin)
-        records[index] = record
-        save()
-        movedIDs[old.id] = record.id
-        for (from, to) in movedIDs where to == old.id { movedIDs[from] = record.id }
-        let session = startSession(for: record)
-        await forget(old.id)
+        var record = session.record
+        record.label = edited.label
+        record.origin = edited.origin
+        var next = records
+        next[index] = record
+        try persist(next)
+        await session.update(record)
         return session
     }
 
-    /// Ids moved away from (`move`), to the record each became, for a sheet still holding a copy.
-    private var movedIDs: [UUID: UUID] = [:]
+    private func insert(_ record: ServerRecord) throws -> ServerSession {
+        if let existing = sessions[record.id] { return existing }
+        try persist(records + [record])
+        return startSession(for: record)
+    }
 
     /// Stops the session and forgets the record: its token, kept history, read positions,
     /// reminders, drafts, the descriptions put away there, how its rooms list was arranged and the
-    /// reactions seen there. Another account saved on the same server keeps all of its own.
+    /// reactions seen there. Another account saved on the same server keeps all of its own. A
+    /// removal `servers.json` can't save removes nothing, and says so in `saveError`.
     public func remove(_ id: UUID) async {
-        await forget(id)
-        records.removeAll { $0.id == id }
+        do {
+            try persist(records.filter { $0.id != id })
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
         try? tokens.setToken(nil, for: id)
-        save()
+        await forget(id)
     }
 
     /// Stops `id`'s session and deletes every file kept for it but the token and its record.
@@ -271,7 +268,15 @@ public final class SessionStore {
         guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
         records[index].account = record.account
         records[index].passkeyPageSince = record.passkeyPageSince
+        records[index].credential = record.credential
         save()
+    }
+
+    /// Makes `next` the saved list once `servers.json` holds it.
+    private func persist(_ next: [ServerRecord]) throws {
+        try serverStore?.save(next)
+        records = next
+        saveError = nil
     }
 
     private func save() {

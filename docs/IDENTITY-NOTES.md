@@ -64,11 +64,16 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   sends its token only to the server the link names. Any other sign-in link for a saved server opens
   `SignInLinkPrompt`'s dialog (`App/SignInLinkDialog.swift`: Sign In, and Add It where an account
   is signed in there), and presents its token as `token`.
-- A token goes only to the address it came from (§3.2.1): a saved record whose address changes
-  becomes a new record under a new id (`SessionStore.update`). Nothing keyed by the old id (its
-  token, queued actions, kept history, drafts) can reach the new address, even if the app stops
-  before the old id's files are deleted. The old token is deleted first; if the Keychain refuses,
-  the address does not change and Connect says so (`AddressChangeTests`).
+- A token goes only to the address it came from (§3.2.1): a saved record given another address
+  is another server, added as a new record under a new id beside the old one, which keeps its
+  token, queued actions, kept history and drafts, as apron-web keeps what it kept for each
+  address (`SessionStore.save`, `ConnectForm.saved(at:)`). Nothing changes until `servers.json`
+  holds the change (`AddressChangeTests`).
+- Build 278 kept a record's id, and its token, when its address was edited, and presented the
+  token at the new address. Nothing it saved says which records were edited, so a record without
+  `ServerRecord.credential` loses its token at load and its sign-in screen says "The update signed
+  you out of this account." A session presents a saved token only for a record settled as
+  `fromURL`, so a token the Keychain won't delete is never sent either (`UpdateSignOutTests`).
 - Additions (§4.11.1, §4.11.3, §4.12.4, `ServerSession+SignInWays.swift`,
   `ServerSession+Authorization.swift`): Add Email proposes on the signed-in connection, which
   alone takes the code; an Add row for each of the server's external ways begins there and
@@ -150,7 +155,7 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
     connection not signed in, a new one where the begin's closed; a registration only where its
     account is still signed in. A page login keeps `ServerRecord.passkeyPageSince`, and the next
     login opens the page first for 30 days from the first time; taking it uses it up, a native
-    sign-in forgets it, and so does an address change. aprond has no passkey page, so this is
+    sign-in forgets it, and a new address starts without it. aprond has no passkey page, so this is
     covered against a scripted server only (`SignInWaysTests`).
   - Needs a device: that the sheet appears and the platform's `clientDataJSON` origin is
     `https://<rpID>` (the forum reply above); that the association is picked up from the

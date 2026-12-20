@@ -121,42 +121,67 @@ public enum QueueMark: Hashable, Sendable {
 }
 
 /// The outbox on this device, one file per account (`ServerRecord.id`): `Outbox/<id>.json` beside
-/// `servers.json`, `{"actions": [...]}` in order, written whole and atomically on each change, so
-/// what waits survives a relaunch. It holds no token. A message with files and a sent message
-/// handing its row over are not kept: neither outlives the launch. Where the atomic write can't be
-/// made, the file is overwritten in place, so it never keeps an action that went; a write that
-/// fails both ways throws.
+/// `servers.json`, `{"version": 2, "actions": [...]}` in order, replaced whole and atomically on
+/// each change, so what waits survives a relaunch and a failed write leaves the last save whole.
+/// It holds no token. A message with files and a sent message handing its row over are not kept:
+/// neither outlives the launch.
+///
+/// A file without a version was written before a message's text was fixed as it was read
+/// (a55c044 and earlier kept raw composer text, read again as it went) and before Retry kept the
+/// request a refusal ended: what it holds comes back failed, for you to Retry or Discard.
 public struct OutboxFile: Sendable {
     public let url: URL
+
+    static let version = 2
+    static let earlierBuild = "Queued by an earlier version of Ladle."
 
     public init(directory: URL, id: UUID) {
         url = directory.appending(path: "Outbox").appending(path: id.uuidString + ".json")
     }
 
-    func read() -> [QueuedAction] {
-        guard let data = try? Data(contentsOf: url), let json = try? JSONValue(parsing: data) else { return [] }
-        return (json["actions"]?.arrayValue ?? []).compactMap(QueuedAction.init(kept:))
+    /// Where a file that can't be read is moved, so no later save writes over it.
+    var asideURL: URL { url.deletingPathExtension().appendingPathExtension("unreadable.json") }
+
+    struct Unreadable: Error {}
+
+    /// The kept actions: none for no file, or an empty one, which `clear` leaves where it can't
+    /// delete. Throws `Unreadable` for one that is not a kept outbox.
+    func read() throws -> [QueuedAction] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
+        }
+        guard !data.isEmpty else { return [] }
+        guard let json = try? JSONValue(parsing: data), let actions = json["actions"]?.arrayValue else { throw Unreadable() }
+        let kept = actions.compactMap(QueuedAction.init(kept:))
+        guard json["version"] == nil else { return kept }
+        return kept.map { action in
+            var held = action
+            if case .failed = action.state { held.sentParams = nil } else { held.state = .failed(Self.earlierBuild) }
+            return held
+        }
+    }
+
+    /// Moves an unreadable file aside, replacing one moved before.
+    func setAside() {
+        try? FileManager.default.removeItem(at: asideURL)
+        try? FileManager.default.moveItem(at: url, to: asideURL)
     }
 
     func write(_ actions: [QueuedAction]) throws {
         let kept = actions.compactMap(\.kept)
         guard !kept.isEmpty else { return try clear() }
-        let data = try JSONValue.object(["actions": .array(kept)]).serializedData()
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-        } catch {
-            guard let handle = try? FileHandle(forWritingTo: url) else { throw error }
-            defer { try? handle.close() }
-            try handle.write(contentsOf: data)
-            try handle.truncate(atOffset: UInt64(data.count))
-        }
+        let data = try JSONValue.object(["version": .number(String(Self.version)), "actions": .array(kept)]).serializedData()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
     }
 
     public func remove() { try? clear() }
 
-    /// Deletes the file, or, where it can't be deleted, empties it in place, which takes no room,
-    /// so an action that went never comes back at the next launch.
+    /// Deletes the file, or, where it can't be deleted, empties it in place, which takes no room
+    /// and reads as no queue, so an action that went never comes back at the next launch.
     func clear() throws {
         do {
             try FileManager.default.removeItem(at: url)
@@ -332,9 +357,16 @@ extension ServerSession {
     public var inFlightAction: String? { inFlight }
 
     /// Takes a queued action back. Not the one going now, which the server may already have done.
-    public func discard(_ id: String) {
+    /// Throws `OutboxNotKept`, keeping the action, when the device can't save the outbox without
+    /// it: the next launch would read it back and send it.
+    public func discard(_ id: String) throws {
         guard id != inFlight else { return }
-        outbox.removeAll { $0.id == id }
+        do {
+            try keep(outbox.filter { $0.id != id })
+        } catch {
+            undiscarded = id
+            throw error
+        }
     }
 
     /// The edit, delete and reaction actions waiting for a message, oldest first.
@@ -396,6 +428,7 @@ extension ServerSession {
         case .sending where status == .signedIn: going
         case .sending: "\(later) once \(isOffline ? "you’re back online" : "reconnected")"
         }
+        if action.id == undiscarded { return words + " Not discarded: this device couldn’t save the change." }
         return outboxNotKept && action.kept != nil ? words + " Not saved on this device." : words
     }
 
@@ -652,6 +685,7 @@ extension ServerSession {
         do {
             try outboxFile.write(outbox)
             outboxNotKept = false
+            undiscarded = nil
         } catch {
             outboxNotKept = true
         }

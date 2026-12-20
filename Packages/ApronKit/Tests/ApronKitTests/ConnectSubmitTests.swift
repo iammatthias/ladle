@@ -12,7 +12,8 @@ final class ConnectSubmitTests: XCTestCase {
     private static let greeting: JSONValue = ["method": "server", "params": ["apron": 11, "auth": ["email", "token"], "capabilities": ["rooms"]]]
     private let urlA = URL(string: "wss://a.example/ws")!
     private let urlB = URL(string: "wss://b.example/ws")!
-    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    /// In the past, so anything reading the real clock instead of this one finds every proposal expired.
+    private let now = Date(timeIntervalSince1970: 1_700_000_000)
     private let tokens = InMemoryTokenStore()
     private final class Made: Sendable {
         let list = Mutex<[(host: String, transport: FakeTransport)]>([])
@@ -150,6 +151,23 @@ final class ConnectSubmitTests: XCTestCase {
         XCTAssertEqual(message, "Ladle didn’t use this sign-in link: it is for b.example/ws, not a.example/ws.")
         let toA = await sent(to: "a.example")
         XCTAssertFalse(toA.contains { $0.contains("TOKB") })
+    }
+
+    func testALinkWithAnEncodedKeyIsReadAsTheLinkItIsWhereverItIsPasted() async throws {
+        let (recordA, formA) = try await proposed(at: urlA)
+        let session = try XCTUnwrap(store.session(for: recordA.id))
+        var tokenForm = ConnectForm(record: recordA, mayWrite: true, prefill: nil)
+        tokenForm.token = "https://link.apron.chat/#server=\(urlB.absoluteString)&%74oken=TOKB"
+        XCTAssertEqual(tokenForm.otherServer, urlB, "the link names B, so A's sheet doesn't take its token")
+        XCTAssertEqual(tokenForm.token, "")
+        _ = try? await store.signIn(tokenForm, on: session)
+
+        var codeForm = formA
+        codeForm.code = "https://link.apron.chat/#server=\(urlB.absoluteString)&%74oken=TOKB"
+        let message = await refusal(Task { [store] in try await store!.signIn(codeForm, on: session) })
+        XCTAssertEqual(message, "Ladle didn’t use this sign-in link: it is for b.example/ws, not a.example/ws.")
+        let toA = await sent(to: "a.example")
+        XCTAssertFalse(toA.contains { $0.contains("TOKB") }, "B's token never goes to A")
     }
 
     func testACodeFieldLinkWithoutAServerIsNotSentAsACode() async throws {

@@ -15,7 +15,7 @@ struct QueuedActionLine: View {
         if failed {
             HStack(spacing: Tokens.Space.s2) {
                 Button("Retry") { session.retry(action.id) }.buttonStyle(GhostButtonStyle(tone: Palette.accent))
-                Button("Discard", role: .destructive) { session.discard(action.id) }.buttonStyle(GhostButtonStyle(tone: Palette.danger))
+                Button("Discard", role: .destructive) { try? session.discard(action.id) }.buttonStyle(GhostButtonStyle(tone: Palette.danger))
             }
         }
     }

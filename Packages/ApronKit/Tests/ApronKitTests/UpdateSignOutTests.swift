@@ -1,0 +1,145 @@
+@testable import ApronKit
+import Foundation
+import Synchronization
+import XCTest
+
+/// Build 278, the one on TestFlight, kept a record's id, and so its Keychain token, when its
+/// address was edited, and its next connection presented that token at the new address. Nothing
+/// it saved says which records were edited, so on update every record of its holding a token
+/// signs in again; one without a token has nothing to send and is left as it was.
+@MainActor
+final class UpdateSignOutTests: XCTestCase {
+    /// `servers.json` as 9331c4d (build 278) wrote it: `ConnectForm.saved(at:)` after Ada's
+    /// record at a.example.org had its address edited to b.example.org, then `ServerStore.save`
+    /// with a guest's record and a record never signed in.
+    private let buildTwoSeventyEight = """
+    [
+      {
+        "account" : {
+          "added" : [
+
+          ],
+          "name" : "Ada",
+          "scheme" : "token",
+          "userID" : "ada"
+        },
+        "id" : "00000000-0000-0000-0000-0000000000A1",
+        "label" : "a.example.org",
+        "origin" : "https:\\/\\/b.example.org",
+        "url" : "wss:\\/\\/b.example.org\\/ws"
+      },
+      {
+        "account" : {
+          "added" : [
+
+          ],
+          "scheme" : "guest",
+          "userID" : "g1"
+        },
+        "id" : "00000000-0000-0000-0000-0000000000A2",
+        "label" : "Home",
+        "origin" : "https:\\/\\/c.example.org",
+        "url" : "wss:\\/\\/c.example.org\\/ws"
+      },
+      {
+        "id" : "00000000-0000-0000-0000-0000000000A3",
+        "label" : "d.example.org",
+        "origin" : "https:\\/\\/d.example.org",
+        "url" : "wss:\\/\\/d.example.org\\/ws"
+      }
+    ]
+    """
+    private let moved = UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!
+    private let guest = UUID(uuidString: "00000000-0000-0000-0000-0000000000A2")!
+    private let never = UUID(uuidString: "00000000-0000-0000-0000-0000000000A3")!
+    private var directory: URL!
+    /// The Keychain as 278 left it: one item per record id, the token as its data.
+    private var tokens: RefusingTokenStore!
+    private var stores: [SessionStore] = []
+    private let made = Made()
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appending(path: "update-sign-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(buildTwoSeventyEight.utf8).write(to: directory.appending(path: "servers.json"))
+        tokens = RefusingTokenStore()
+        try tokens.setToken("tok-from-a", for: moved)
+        try tokens.setToken("tok-guest", for: guest)
+    }
+
+    override func tearDown() async throws {
+        for store in stores { for record in store.records { await store.session(for: record.id)?.stop() } }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeStore() throws -> SessionStore {
+        let counter = Mutex(0)
+        let environment = ServerSession.Environment(makeTransport: { [made] record in
+            let transport = FakeTransport()
+            Task { await transport.deliver(ServerSessionTests.greeting) }
+            made.list.withLock { $0.append((record.url, transport)) }
+            return transport
+        }, makeRequestID: { counter.withLock { $0 += 1; return "c\($0)" } })
+        let store = SessionStore(serverStore: ServerStore(directory: directory), tokens: tokens, environment: environment)
+        try store.load()
+        stores.append(store)
+        return store
+    }
+
+    private func sent(to host: String) async -> [String] {
+        var sent: [String] = []
+        for transport in made.list.withLock({ $0.filter { $0.url.host() == host }.map(\.transport) }) { sent += await transport.sentLog }
+        return sent
+    }
+
+    func testEveryRecordWithATokenSignsInAgainAndSaysWhy() async throws {
+        let store = try makeStore()
+        XCTAssertNil(try tokens.token(for: moved), "a token 278 may have carried from another address is deleted")
+        XCTAssertNil(try tokens.token(for: guest), "a guest's too, which can't sign back in: the owner's choice")
+        XCTAssertEqual(store.records.map(\.credential), [.signInAgain, .signInAgain, .fromURL])
+        XCTAssertEqual(try ServerStore(directory: directory).load().map(\.credential), [.signInAgain, .signInAgain, .fromURL], "settled once, on disk")
+
+        let atB = try XCTUnwrap(store.session(for: moved))
+        await eventually("signed out at B") { atB.status == .signedOut }
+        XCTAssertEqual(atB.signInNeeded, "The update signed you out of this account.")
+        XCTAssertEqual(store.session(for: never)?.signInNeeded, nil, "a record with nothing to send says nothing")
+        XCTAssertEqual(store.records[0].account?.userID, "ada", "who it was stays, for signing back in")
+        let toB = await sent(to: "b.example.org")
+        XCTAssertEqual(toB, [], "nothing is presented at B")
+    }
+
+    func testATokenTheKeychainWontDeleteIsStillNeverPresented() async throws {
+        tokens.refusesDeletes = true
+        let store = try makeStore()
+        XCTAssertEqual(try tokens.token(for: moved), "tok-from-a")
+        let atB = try XCTUnwrap(store.session(for: moved))
+        await eventually("signed out at B") { atB.status == .signedOut }
+        try await Task.sleep(for: .milliseconds(100))
+        let toB = await sent(to: "b.example.org")
+        XCTAssertFalse(toB.contains { $0.contains("tok-from-a") }, "\(toB)")
+        XCTAssertFalse(atB.queuesWhileAway, "no saved sign-in to queue for")
+    }
+
+    func testSigningInAgainSettlesTheRecordForGood() async throws {
+        let store = try makeStore()
+        let atB = try XCTUnwrap(store.session(for: moved))
+        await eventually("signed out at B") { atB.status == .signedOut }
+        let signIn = Task { try await atB.signIn(.token("tok-b")) }
+        let socket = try XCTUnwrap(made.list.withLock { $0.last { $0.url.host() == "b.example.org" }?.transport })
+        await eventually("auth sent") { await socket.sentLog.count >= 2 }
+        let frames = await socket.sentLog.map { try! JSONValue(parsing: $0) }
+        await socket.deliver(["id": frames[0]["id"]!, "result": ["you": ["user_id": "ada", "name": "Ada"]]])
+        await socket.deliver(["id": frames[1]["id"]!, "result": ["joined": []]])
+        _ = try await signIn.value
+        XCTAssertNil(atB.signInNeeded)
+        XCTAssertEqual(try ServerStore(directory: directory).load().first?.credential, .fromURL, "the same account signing back in is saved as settled")
+        for record in store.records { await store.session(for: record.id)?.stop() }
+
+        let relaunched = try makeStore()
+        XCTAssertEqual(try tokens.token(for: moved), "tok-b", "a settled record's token is kept at load")
+        let again = try XCTUnwrap(relaunched.session(for: moved))
+        let next = try XCTUnwrap(made.list.withLock { $0.last { $0.url.host() == "b.example.org" }?.transport })
+        await eventually("resumed") { await next.sentLog.contains { $0.contains("tok-b") } }
+        XCTAssertNil(again.signInNeeded)
+    }
+}
