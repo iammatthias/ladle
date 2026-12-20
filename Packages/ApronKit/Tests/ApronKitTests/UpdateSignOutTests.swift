@@ -206,6 +206,24 @@ final class UpdateSignOutTests: XCTestCase {
         XCTAssertNotEqual(next.records.first { $0.id == moved }?.credential, .unproven)
     }
 
+    func testAnUnsettledRecordTakesNoPasskeySignIn() async throws {
+        FileReadPositionStore(directory: directory).advance("secret-room", to: LogID("900")!, server: moved, user: "ada")
+        let file = directory.appending(path: "read-positions.json").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+        let store = try makeStore()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        let atB = try XCTUnwrap(store.session(for: moved))
+        await eventually("signed out at B") { atB.status == .signedOut }
+        do {
+            _ = try await atB.usePasskey(.login, with: FailingAuthenticator(.invalidOptions))
+            XCTFail("an unsettled record takes no passkey sign-in")
+        } catch {
+            XCTAssertEqual(errorText(error), ServerSession.updateUnfinished)
+        }
+        let toB = await sent(to: "b.example.org")
+        XCTAssertEqual(toB, [])
+    }
+
     func testKeptHistoryInAFolderTheDeviceWontReadLeavesTheRecordUnsettled() async throws {
         let account = KeptAccount(server: moved, userID: "ada")
         try FileHistoryFiles(directory: directory).write(Data("{}".utf8), for: account)

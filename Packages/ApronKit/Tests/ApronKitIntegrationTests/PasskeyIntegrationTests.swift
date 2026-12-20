@@ -15,9 +15,12 @@ final class PasskeyIntegrationTests: XCTestCase {
         for server in servers { server.stop() }
     }
 
-    private func startServer() async throws -> Aprond {
+    /// `passkeyPage` false leaves the begin without a passkey page (§4.10.1), as before aprond
+    /// served one.
+    private func startServer(passkeyPage: Bool = true) async throws -> Aprond {
         // `--origin` admits the upgrade: on a real server the origin's host is the request's.
-        let server = try await Aprond.start(["--webauthn.origin", "https://localhost", "--webauthn.origin", "https://web.example", "--origin", "https://localhost", "--origin", "https://web.example"])
+        let server = try await Aprond.start(["--webauthn.origin", "https://localhost", "--webauthn.origin", "https://web.example", "--origin", "https://localhost", "--origin", "https://web.example",
+                                             "--webauthn.passkey-page=\(passkeyPage)"])
         servers.append(server)
         return server
     }
@@ -79,12 +82,11 @@ final class PasskeyIntegrationTests: XCTestCase {
         XCTAssertEqual(signedIn.userID, account)
     }
 
-    func testAPasskeySignsInFromTheOriginItWasMadeForOnly() async throws {
-        let server = try await startServer()
+    /// A session at `server` set to the origin `https://web.example`, which its passkeys weren't
+    /// made for, once a passkey is registered from `https://localhost`.
+    private func wrongOrigin(_ server: Aprond, device: SoftwareAuthenticator) async throws -> ServerSession {
         let first = try await connected(server)
-        let device = SoftwareAuthenticator()
         _ = try await first.usePasskey(.register, name: "Ada", with: device)
-
         let record = ServerRecord(url: localhost(server), origin: "https://web.example")
         let environment = ServerSession.Environment(makeTransport: { WebSocketTransport(url: $0.url, origin: $0.origin) },
                                                     passkeyDomains: PasskeyDomains("localhost"))
@@ -92,6 +94,26 @@ final class PasskeyIntegrationTests: XCTestCase {
         sessions.append(wrongOrigin)
         wrongOrigin.start()
         try await waitFor("connected") { wrongOrigin.status == .signedOut }
+        return wrongOrigin
+    }
+
+    func testAPasskeyFromAnotherOriginGoesToTheServersPasskeyPage() async throws {
+        let server = try await startServer()
+        let wrongOrigin = try await wrongOrigin(server, device: SoftwareAuthenticator())
+        do {
+            _ = try await wrongOrigin.usePasskey(.login, with: SoftwareAuthenticator())
+            XCTFail("expected the passkey page")
+        } catch PasskeyPageRoute.needed(let page) {
+            XCTAssertEqual(page.purpose, .passkey(.login, account: nil, since: nil))
+            XCTAssertEqual(page.request.url.host(), "localhost")
+            XCTAssertEqual(page.request.url.port, server.port)
+            XCTAssertEqual(page.request.url.path(), "/passkey")
+        }
+    }
+
+    func testAPasskeySignsInFromTheOriginItWasMadeForOnly() async throws {
+        let device = SoftwareAuthenticator()
+        let wrongOrigin = try await wrongOrigin(try await startServer(passkeyPage: false), device: device)
         do {
             _ = try await wrongOrigin.usePasskey(.login, with: device)
             XCTFail("expected the origin check to refuse")
