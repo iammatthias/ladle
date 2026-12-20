@@ -116,7 +116,7 @@ public final class SessionStore {
     private func sweepOrphans(in directory: URL) {
         let saved = Set(records.map(\.id))
         let queued = (try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Outbox").path(percentEncoded: false))) ?? []
-        let ids = Set(queued.compactMap { UUID(uuidString: ($0 as NSString).deletingPathExtension) })
+        let ids = Set(queued.compactMap { UUID(uuidString: String($0.prefix { $0 != "." })) })
             .union((historyFiles?.sizes().keys).map { $0.map(\.server) } ?? [])
             .subtracting(saved)
         for id in ids {
@@ -179,12 +179,15 @@ public final class SessionStore {
     /// has reconnected by the time this returns, so a sign-in that follows never goes to the old
     /// one. A changed address is another server (§3.2.1): it is added as a new record, and the
     /// saved one keeps its token and everything kept for it, as apron-web keeps what it kept for
-    /// each address. Throws, changing nothing, when `servers.json` can't be saved.
+    /// each address; `replacing`, the record the sheet edited, gives way where it never signed in.
+    /// Throws, changing nothing, when `servers.json` can't be saved.
     @discardableResult
-    public func save(_ edited: ServerRecord) async throws -> ServerSession {
-        guard let index = records.firstIndex(where: { $0.id == edited.id }) else { return try insert(edited) }
+    public func save(_ edited: ServerRecord, replacing: UUID? = nil) async throws -> ServerSession {
+        guard let index = records.firstIndex(where: { $0.id == edited.id }) else {
+            return try await insert(edited, replacing: records.firstIndex { $0.id == replacing })
+        }
         let saved = records[index]
-        if saved.url != edited.url { return try insert(ServerRecord(url: edited.url, label: edited.label, origin: edited.origin)) }
+        if saved.url != edited.url { return try await insert(ServerRecord(url: edited.url, label: edited.label, origin: edited.origin), replacing: index) }
         guard let session = sessions[saved.id] else { return startSession(for: saved) }
         guard saved.origin != edited.origin || saved.label != edited.label else { return session }
         // A sheet edits a copy taken when it opened; who is signed in, and where passkeys last
@@ -199,10 +202,21 @@ public final class SessionStore {
         return session
     }
 
-    private func insert(_ record: ServerRecord) throws -> ServerSession {
+    /// Adds `record`, in place of the one at `replacing` where that never signed in: it holds
+    /// nothing to keep, and so a fixed typo leaves no entry behind.
+    private func insert(_ record: ServerRecord, replacing index: Int? = nil) async throws -> ServerSession {
         if let existing = sessions[record.id] { return existing }
-        try persist(records + [record])
-        return startSession(for: record)
+        var next = records + [record]
+        var replaced: UUID?
+        if let index, records[index].account == nil, (try? tokens.token(for: records[index].id) == nil) == true {
+            replaced = records[index].id
+            next = records
+            next[index] = record
+        }
+        try persist(next)
+        let session = startSession(for: record)
+        if let replaced { await forget(replaced) }
+        return session
     }
 
     /// Stops the session and forgets the record: its token, kept history, read positions,

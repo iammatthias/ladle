@@ -178,7 +178,11 @@ public struct OutboxFile: Sendable {
         try data.write(to: url, options: .atomic)
     }
 
-    public func remove() { try? clear() }
+    /// Deletes the queue and any file set aside as unreadable.
+    public func remove() {
+        try? clear()
+        try? FileManager.default.removeItem(at: asideURL)
+    }
 
     /// Deletes the file, or, where it can't be deleted, empties it in place, which takes no room
     /// and reads as no queue, so an action that went never comes back at the next launch.

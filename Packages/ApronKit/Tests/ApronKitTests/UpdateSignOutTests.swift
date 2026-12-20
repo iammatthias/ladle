@@ -120,6 +120,12 @@ final class UpdateSignOutTests: XCTestCase {
         XCTAssertFalse(atB.queuesWhileAway, "no saved sign-in to queue for")
     }
 
+    func testAKeychainThatWontSayIsTakenToHoldAToken() async throws {
+        tokens.refusesReads = true
+        let store = try makeStore()
+        XCTAssertEqual(store.records.map(\.credential), [.signInAgain, .signInAgain, .signInAgain])
+    }
+
     func testSigningInAgainSettlesTheRecordForGood() async throws {
         let store = try makeStore()
         let atB = try XCTUnwrap(store.session(for: moved))

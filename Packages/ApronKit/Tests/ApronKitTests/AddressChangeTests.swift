@@ -195,6 +195,42 @@ final class AddressChangeTests: XCTestCase {
         XCTAssertNotNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: id, userID: "ada")))
     }
 
+    func testANewAddressForARecordThatNeverSignedInReplacesItInPlace() async throws {
+        let store = try makeStore()
+        let fresh = ServerRecord(url: URL(string: "wss://typo.example/ws")!)
+        _ = store.add(fresh)
+        var form = ConnectForm(record: fresh, mayWrite: true, prefill: nil)
+        form.address = b.absoluteString
+        let session = try await store.save(form.saved(at: b), replacing: fresh.id)
+        let again = try await store.save(form.saved(at: b), replacing: fresh.id)
+        XCTAssertTrue(again === session, "and Connect again goes to it")
+        XCTAssertEqual(store.records.map(\.url), [a, b], "the typo's entry gives way, where it was")
+        XCTAssertNotEqual(store.records[1].id, fresh.id, "still a new record")
+        XCTAssertNil(store.session(for: fresh.id))
+        XCTAssertTrue(session === store.session(for: store.records[1].id))
+        XCTAssertEqual(try ServerStore(directory: directory).load().map(\.url), [a, b])
+        var signedIn = ConnectForm(record: store.records[0], mayWrite: true, prefill: nil)
+        signedIn.address = "wss://c.example/ws"
+        _ = try await store.save(signedIn.saved(at: URL(string: "wss://c.example/ws")!), replacing: id)
+        XCTAssertEqual(store.records.map(\.id).first, id, "a record with a sign-in is never replaced")
+        XCTAssertEqual(try tokens.token(for: id), "tok-a")
+    }
+
+    func testWhatAnInterruptedRemovalLeftIsSweptAtTheNextLoad() async throws {
+        let orphan = UUID()
+        let outbox = OutboxFile(directory: directory, id: orphan)
+        try Data("{}".utf8).write(to: outbox.url)
+        try Data("torn".utf8).write(to: outbox.asideURL)
+        try tokens.setToken("tok-gone", for: orphan)
+        _ = try makeStore()
+        await eventually("swept") {
+            !FileManager.default.fileExists(atPath: outbox.url.path(percentEncoded: false))
+                && !FileManager.default.fileExists(atPath: outbox.asideURL.path(percentEncoded: false))
+                && (try? self.tokens.token(for: orphan)) == nil
+        }
+        XCTAssertEqual(try tokens.token(for: id), "tok-a")
+    }
+
     func testTheSheetSavesTheNewAddressOnceHoweverOftenItConnects() async throws {
         let store = try makeStore()
         var form = ConnectForm(record: store.records[0], mayWrite: true, prefill: nil)
@@ -216,13 +252,23 @@ final class RefusingTokenStore: TokenStore {
     struct Refused: Error {}
     private let inner = InMemoryTokenStore()
     private let refusing = Mutex(false)
+    private let refusingReads = Mutex(false)
+
+    /// As a locked Keychain answers anything but "no such item".
+    var refusesReads: Bool {
+        get { refusingReads.withLock { $0 } }
+        set { refusingReads.withLock { $0 = newValue } }
+    }
 
     var refusesDeletes: Bool {
         get { refusing.withLock { $0 } }
         set { refusing.withLock { $0 = newValue } }
     }
 
-    func token(for serverID: UUID) throws -> String? { try inner.token(for: serverID) }
+    func token(for serverID: UUID) throws -> String? {
+        if refusesReads { throw Refused() }
+        return try inner.token(for: serverID)
+    }
 
     func setToken(_ token: String?, for serverID: UUID) throws {
         if token == nil, refusesDeletes { throw Refused() }

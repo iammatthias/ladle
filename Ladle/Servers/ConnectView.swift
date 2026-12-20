@@ -403,7 +403,7 @@ struct ConnectView: View {
             let record = form.saved(at: url)
             let session: ServerSession
             do {
-                session = try await store.save(record)
+                session = try await store.save(record, replacing: form.record?.id)
             } catch {
                 self.error = "This device couldn’t save your server list, so nothing changed. Try again."
                 return

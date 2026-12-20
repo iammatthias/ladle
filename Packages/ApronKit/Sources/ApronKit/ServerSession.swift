@@ -439,6 +439,8 @@ public final class ServerSession {
         setAccount(nil)
         await stop()
         outbox = []
+        outboxFile?.remove()
+        outboxUnreadable = false
         resetChatState()
         if let forget { forgetKept(of: forget) }
         you = nil

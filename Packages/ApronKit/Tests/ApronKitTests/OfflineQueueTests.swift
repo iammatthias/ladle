@@ -408,6 +408,9 @@ final class OfflineQueueTests: ScriptedSessionCase {
         XCTAssertEqual(try Data(contentsOf: aside), torn, "kept as it was")
         try session.post("after", in: "general")
         XCTAssertEqual(try Data(contentsOf: aside), torn, "a later save leaves it")
+        await session.signOut()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: aside.path), "signing out deletes it with what waits")
+        XCTAssertFalse(session.outboxUnreadable)
     }
 
     func testADiscardTheDeviceCannotSaveKeepsTheRowAndSaysSo() async throws {
