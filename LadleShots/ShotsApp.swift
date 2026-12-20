@@ -876,7 +876,7 @@ enum Renderer {
     /// them gone, since the rows would stay in every later busy-room shot.
     static func seedOutbox(_ shown: Bool, home: ServerSession, staged: [StagedFile]) async {
         guard shown else {
-            for item in home.outbox { home.discard(item.id) }
+            for item in home.outbox { try? home.discard(item.id) }
             return
         }
         guard home.outbox.isEmpty, let photo = staged.compactMap(\.attachment).first else { return }
