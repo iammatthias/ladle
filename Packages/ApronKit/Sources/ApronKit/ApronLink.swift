@@ -76,7 +76,8 @@ public struct ApronLink: Hashable, Sendable {
             guard OpaqueID.isValid(value) else { return nil }
             user = value
         }
-        if lists.isWeb, let value = keys.first(where: { $0.key == "token" })?.value {
+        if lists.isWeb, let raw = keys.first(where: { $0.key == "token" })?.value {
+            let value = Self.token(raw)
             guard !value.isEmpty, server != nil else { return nil }
             token = value
             state = first("state")
@@ -137,6 +138,12 @@ public struct ApronLink: Hashable, Sendable {
             out.append(Pair(key: key, value: value))
         }
         return out
+    }
+
+    /// A token as Ladle reads it, from a link, a field or a paste, so that what is compared
+    /// with a link's token is what would be sent.
+    public static func token(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func decode(_ text: Substring) -> String? {

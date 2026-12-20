@@ -183,6 +183,30 @@ final class ConnectSubmitTests: XCTestCase {
         XCTAssertFalse(toB.contains { $0.contains("TOKA") }, "A's token never goes to B: \(toB)")
     }
 
+    func testALinksTokenEndingInAnEncodedSpaceStaysBoundToItsServer() async throws {
+        try await linkTokenStaysBound("%20")
+    }
+
+    func testALinksTokenEndingInAnEncodedTabStaysBoundToItsServer() async throws {
+        try await linkTokenStaysBound("%09")
+    }
+
+    func testALinksTokenEndingInAnEncodedNewlineStaysBoundToItsServer() async throws {
+        try await linkTokenStaysBound("%0A")
+    }
+
+    private func linkTokenStaysBound(_ tail: String) async throws {
+        var form = ConnectForm(record: nil, mayWrite: false, prefill: nil)
+        form.accept("https://link.apron.chat/#server=\(urlA.absoluteString)&token=TOKA\(tail)")
+        XCTAssertEqual(form.token, "TOKA", "the token reads one way wherever it is read")
+        form.address = urlB.absoluteString
+        let (_, sending) = try await submit(&form)
+        let message = await refusal(sending)
+        XCTAssertEqual(message, "Ladle didn’t use this sign-in link: it is for a.example/ws, not b.example/ws.")
+        let toB = await sent(to: "b.example")
+        XCTAssertFalse(toB.contains { $0.contains("TOKA") }, "A's token never goes to B: \(toB)")
+    }
+
     func testACodeFieldLinkWithoutAServerIsNotSentAsACode() async throws {
         let (recordA, formA) = try await proposed(at: urlA)
         var form = formA

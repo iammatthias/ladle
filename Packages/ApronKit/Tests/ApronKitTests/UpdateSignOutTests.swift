@@ -122,6 +122,18 @@ final class UpdateSignOutTests: XCTestCase {
     }
 
     func testWhatTheOldAddressKeptIsNeverSentWhenTheSameUserSignsBackIn() async throws {
+        try await oldAddressKeepsNothingThatIsSent()
+    }
+
+    func testARecordBuild278LeftWithoutATokenStillSendsNothingTheOldAddressKept() async throws {
+        try tokens.setToken(nil, for: moved)
+        try await oldAddressKeepsNothingThatIsSent()
+    }
+
+    private func oldAddressKeepsNothingThatIsSent() async throws {
+        let arrangement = ArrangementKey(server: moved, account: "ada")
+        RoomArrangement(directory: directory).setOrder(["secret-room", "lobby"], arrangement)
+        try Data(#"{"\#(moved.uuidString)":{"secret-room":{"text":"half typed"}}}"#.utf8).write(to: directory.appending(path: "drafts.json"))
         FileReadPositionStore(directory: directory).advance("secret-room", to: LogID("900")!, server: moved, user: "ada")
         let ms = String(Int64(Date().timeIntervalSince1970 * 1000))
         let lines: [JSONValue] = [
@@ -135,8 +147,10 @@ final class UpdateSignOutTests: XCTestCase {
         try FileHistoryFiles(directory: directory).write(Data(lines.map { $0.serialized() }.joined(separator: "\n").utf8),
                                                         for: KeptAccount(server: moved, userID: "ada"))
         let store = try makeStore()
-        XCTAssertEqual(FileReadPositionStore(directory: directory).positions(server: moved, user: "ada"), [:], "A's read positions go with A's token")
+        XCTAssertEqual(FileReadPositionStore(directory: directory).positions(server: moved, user: "ada"), [:], "A's read positions go at the update")
         XCTAssertNil(FileHistoryFiles(directory: directory).read(KeptAccount(server: moved, userID: "ada")), "and A's kept history")
+        XCTAssertEqual(store.drafts[DraftKey(server: moved, roomID: "secret-room")].field.text, "half typed", "a draft stays: nothing sends it unasked")
+        XCTAssertEqual(RoomArrangement(directory: directory).order(arrangement), ["secret-room", "lobby"], "and so does room order")
 
         let atB = try XCTUnwrap(store.session(for: moved))
         await eventually("signed out at B") { atB.status == .signedOut }

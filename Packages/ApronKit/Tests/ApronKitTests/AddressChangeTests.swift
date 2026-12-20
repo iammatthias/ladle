@@ -231,6 +231,30 @@ final class AddressChangeTests: XCTestCase {
         XCTAssertEqual(relaunched.records.map(\.url), [a, b])
     }
 
+    func testARecordThatSignedInHereKeepsItsPlaceWhenItsAddressChanges() async throws {
+        let store = try makeStore()
+        var form = ConnectForm(record: nil, mayWrite: false, prefill: nil)
+        form.address = b.absoluteString
+        let atB = try await store.save(form.saved(at: b))
+        await eventually("greeted") { atB.server != nil && atB.status == .signedOut }
+        XCTAssertFalse(atB.record.hasSignedIn)
+        let signIn = Task { try await atB.signIn(.token("tok-b")) }
+        let socket = try XCTUnwrap(made.list.withLock { $0.last { $0.url == self.b }?.transport })
+        await eventually("auth sent") { await socket.sentLog.count >= 2 }
+        let frames = await socket.sentLog.map { try! JSONValue(parsing: $0) }
+        await socket.deliver(["id": frames[0]["id"]!, "result": ["you": ["user_id": "bea", "name": "Bea"], "token": "tok-b"]])
+        await socket.deliver(["id": frames[1]["id"]!, "result": ["joined": []]])
+        _ = try await signIn.value
+        await atB.signOut()
+
+        let c = URL(string: "wss://c.example/ws")!
+        var edit = ConnectForm(record: try XCTUnwrap(store.records.first { $0.id == atB.record.id }), mayWrite: true, prefill: nil)
+        edit.address = c.absoluteString
+        _ = try await store.save(edit.saved(at: c), replacing: atB.record.id)
+        XCTAssertEqual(store.records.map(\.url), [a, b, c], "signing in here, not an account kept from before, is what keeps it")
+        XCTAssertEqual(try makeStore().records.map(\.url), [a, b, c])
+    }
+
     func testASetAsideOutboxAloneIsSweptAtTheNextLoad() async throws {
         let orphan = UUID()
         let outbox = OutboxFile(directory: directory, id: orphan)

@@ -74,8 +74,9 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   `ServerRecord.credential` loses its token at load and its sign-in screen says "The update signed
   you out of this account." A session presents a saved token only for a record settled as
   `fromURL`, so a token the Keychain won't delete is never sent either. What else a session sends
-  on its own once signed in goes with the token: read positions (sent as cursors) and kept history
-  (whose rooms catch up). Drafts and room order stay, since nothing sends them unasked
+  on its own once signed in goes for every 278 record, token or not, since one signed out or
+  refused a resume may have moved too: read positions (sent as cursors) and kept history (whose
+  rooms catch up). Drafts and room order stay, since nothing sends them unasked
   (`UpdateSignOutTests`).
 - "Never signed in" is a saved fact, `ServerRecord.hasSignedIn`, never read off a missing account
   and token: a record signed out keeping its history has neither, and still keeps its place when

@@ -100,14 +100,14 @@ public final class SessionStore {
             let id = loaded[index].id
             // A Keychain that won't say is taken to hold one: the session never presents it.
             let held = (try? tokens.token(for: id) == nil) != true
-            if held {
-                try? tokens.setToken(nil, for: id)
-                // What else the old address left that a session sends once signed in: read
-                // positions go out as cursors, kept history as its rooms' catch-up.
-                positions.remove(server: id)
-                historyFiles?.remove(server: id, userID: nil)
-                historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
-            }
+            if held { try? tokens.setToken(nil, for: id) }
+            // What a session sends on its own once signed in, from wherever the record was
+            // before: read positions go out as cursors, kept history as its rooms' catch-up. A
+            // record without a token may still have moved, signed out or refused a resume, so
+            // every one loses them; the server has them again. Drafts and room order stay.
+            positions.remove(server: id)
+            historyFiles?.remove(server: id, userID: nil)
+            historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
             loaded[index].credential = held ? .signInAgain : .fromURL
         }
         for record in loaded where sessions[record.id] == nil {

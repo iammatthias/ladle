@@ -131,7 +131,7 @@ public struct TokenPayload: Hashable, Sendable {
     }
 
     public init?(parsing text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = ApronLink.token(text)
         if let link = ApronLink(trimmed) {
             guard let token = link.token else { return nil }
             self.init(token: token, server: link.server)

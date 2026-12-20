@@ -1,5 +1,6 @@
 @testable import ApronKit
 import Foundation
+import Synchronization
 import XCTest
 
 /// What you do while away waits in the outbox, shows at once, and goes in order at the next
@@ -437,11 +438,25 @@ final class OfflineQueueTests: ScriptedSessionCase {
 
         lockOutbox(false)
         makeQueueSession()
+        // A relaunch makes ids afresh (UUIDs in the app); the test's counter would start over
+        // and hand the refused request's id back. Sign-in keeps the c1 and c2 it is answered as.
+        var relaunched = session.environment
+        let made = Mutex(0)
+        relaunched.makeRequestID = { made.withLock { $0 += 1; return $0 <= 2 ? "c\($0)" : "relaunch-\($0)" } }
+        session = ServerSession(record: session.record, tokens: tokens, outboxFile: OutboxFile(directory: directory, id: UUID(uuidString: "00000000-0000-0000-0000-000000000009")!),
+                                environment: relaunched)
         let again = queueTransport(capabilities: capabilities)
         session.start()
         try await signIn(again)
-        try session.retry(session.outbox[0].id)
-        let retried = await frames(after: 2, on: again, expecting: 1)[0]
+        let mute = await frames(after: 2, on: again, expecting: 1)[0]
+        XCTAssertEqual(mute["method"], "status", "the saved mute goes once it can")
+        XCTAssertEqual(mute["params"]?["room_id"], "random")
+        await again.deliver(["id": mute["id"]!, "result": [:]])
+        let refused = try XCTUnwrap(session.outbox.first { $0.isFailed })
+        try session.retry(refused.id)
+        let retried = await frames(after: 3, on: again, expecting: 1)[0]
+        XCTAssertEqual(retried["method"], first["method"])
+        XCTAssertEqual(retried["params"]?["body"]?["text"], "refused")
         XCTAssertNotEqual(retried["id"], first["id"], "a refused one asks again as a new request")
         let file = try String(decoding: Data(contentsOf: outboxURL), as: UTF8.self)
         XCTAssertTrue(file.contains(retried["id"]!.stringValue!), "saved before it went")
