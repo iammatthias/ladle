@@ -55,13 +55,24 @@ public struct FileReadPositionStore: ReadPositionStore {
     }
 
     public func remove(server: UUID) throws {
-        var all = load()
+        var all = try read()
         guard all.removeValue(forKey: server.uuidString) != nil else { return }
         try JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .prettyPrinted]).write(to: fileURL, options: .atomic)
     }
 
     private func load() -> [String: [String: [String: String]]] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
+        (try? read()) ?? [:]
+    }
+
+    /// What the file holds. No file, or one that isn't positions, holds none; a file the device
+    /// won't read throws, since what it holds could read later.
+    private func read() throws -> [String: [String: [String: String]]] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: [String: String]]] ?? [:]
     }
 }

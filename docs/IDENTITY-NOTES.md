@@ -77,8 +77,9 @@ Also email with a typed code (§4.11), passkeys and the server's own sign-in pag
   on its own once signed in goes for every 278 record, token or not, since one signed out or
   refused a resume may have moved too: read positions (sent as cursors) and kept history (whose
   rooms catch up). Drafts and room order stay, since nothing sends them unasked. A record whose
-  deletion fails stays `unproven`: its session presents no token, refuses to adopt a sign-in, and
-  the next load tries again
+  deletion fails, or whose files the device won't read (only a missing file counts as deleted),
+  stays `unproven`: its session presents no token, refuses any sign-in before a credential goes,
+  and the next load tries again
   (`UpdateSignOutTests`).
 - "Never signed in" is a saved fact, `ServerRecord.hasSignedIn`, never read off a missing account
   and token: a record signed out keeping its history has neither, and still keeps its place when

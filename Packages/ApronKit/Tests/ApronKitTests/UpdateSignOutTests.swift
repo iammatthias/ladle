@@ -177,25 +177,48 @@ final class UpdateSignOutTests: XCTestCase {
         await eventually("signed out at B") { atB.status == .signedOut }
         XCTAssertEqual(atB.signInNeeded, ServerSession.updateUnfinished)
 
-        let signIn = Task { try await atB.signIn(.token("tok-b")) }
-        let socket = try XCTUnwrap(made.list.withLock { $0.last { $0.url.host() == "b.example.org" }?.transport })
-        await eventually("auth sent") { await socket.sentLog.count >= 2 }
-        let frames = await socket.sentLog.map { try! JSONValue(parsing: $0) }
-        await socket.deliver(["id": frames[0]["id"]!, "result": ["you": ["user_id": "ada", "name": "Ada"], "token": "tok-b"]])
-        await socket.deliver(["id": frames[1]["id"]!, "result": ["joined": [["room_id": "secret-room", "latest_log_id": "950"]]]])
         do {
-            _ = try await signIn.value
+            _ = try await atB.signIn(.token("tok-b"))
             XCTFail("an unsettled record takes no sign-in")
         } catch {
             XCTAssertEqual(errorText(error), ServerSession.updateUnfinished)
         }
         try await Task.sleep(for: .milliseconds(200))
         let toB = await sent(to: "b.example.org")
-        XCTAssertFalse(toB.contains { $0.contains("read_message_id") || $0.contains("\"history\"") }, "\(toB)")
+        XCTAssertEqual(toB, [], "refused before anything goes, a credential included")
         for record in store.records { await store.session(for: record.id)?.stop() }
 
         let next = try makeStore()
         XCTAssertEqual(FileReadPositionStore(directory: directory).positions(server: moved, user: "ada"), [:], "the next launch tries again")
+        XCTAssertNotEqual(next.records.first { $0.id == moved }?.credential, .unproven)
+    }
+
+    func testReadPositionsTheDeviceWontReadLeaveTheRecordUnsettled() async throws {
+        FileReadPositionStore(directory: directory).advance("secret-room", to: LogID("900")!, server: moved, user: "ada")
+        let file = directory.appending(path: "read-positions.json").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+        let store = try makeStore()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        XCTAssertEqual(store.records.first { $0.id == moved }?.credential, .unproven, "a file not read is not an empty one")
+        for record in store.records { await store.session(for: record.id)?.stop() }
+        let next = try makeStore()
+        XCTAssertEqual(FileReadPositionStore(directory: directory).positions(server: moved, user: "ada"), [:])
+        XCTAssertNotEqual(next.records.first { $0.id == moved }?.credential, .unproven)
+    }
+
+    func testKeptHistoryInAFolderTheDeviceWontReadLeavesTheRecordUnsettled() async throws {
+        let account = KeptAccount(server: moved, userID: "ada")
+        try FileHistoryFiles(directory: directory).write(Data("{}".utf8), for: account)
+        // The parent, so `fileExists` can't see the record's folder at all.
+        let folder = directory.appending(path: "History").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder)
+        let store = try makeStore()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        XCTAssertEqual(store.records.first { $0.id == moved }?.credential, .unproven)
+        XCTAssertNotNil(FileHistoryFiles(directory: directory).read(account), "still there, so still unsettled")
+        for record in store.records { await store.session(for: record.id)?.stop() }
+        let next = try makeStore()
+        XCTAssertNil(FileHistoryFiles(directory: directory).read(account))
         XCTAssertNotEqual(next.records.first { $0.id == moved }?.credential, .unproven)
     }
 

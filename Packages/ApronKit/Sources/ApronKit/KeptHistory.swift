@@ -161,9 +161,13 @@ public struct FileHistoryFiles: HistoryFiles {
     }
 
     public func remove(server: UUID?, userID: String?) throws {
+        // Only a file that isn't there counts as deleted: `fileExists` also says no for one in
+        // a folder the device won't read, which could read later.
         func delete(_ url: URL) throws {
-            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
-            try FileManager.default.removeItem(at: url)
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch CocoaError.fileNoSuchFile {
+            }
         }
         guard let server else { return try delete(directory) }
         try delete(legacy(server))

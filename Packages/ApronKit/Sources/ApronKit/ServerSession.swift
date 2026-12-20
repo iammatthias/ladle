@@ -667,6 +667,7 @@ public final class ServerSession {
 
     @discardableResult
     func authenticate(_ method: SignIn, on connection: Connection, resuming: Bool = false) async throws -> SignInOutcome {
+        guard record.credential != .unproven else { throw UpdateUnfinished() }
         // A sign-in starts without mutes: the server sends those in effect after its result
         // (§4.5), which may be applied before this function sees the result.
         if method.authenticates { resetMutes() }

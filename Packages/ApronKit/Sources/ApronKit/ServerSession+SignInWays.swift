@@ -40,6 +40,7 @@ extension ServerSession {
     /// days; one that ends here without a passkey the server took throws `.offered`.
     @discardableResult
     public func usePasskey(_ action: PasskeyAction, name: String? = nil, with authenticator: any PasskeyAuthenticator) async throws -> UserObject {
+        guard record.credential != .unproven else { throw UpdateUnfinished() }
         let offered = offersPasskeys
         guard action == .login ? offered.signIn : offered.signUp || offered.signIn else { throw PasskeyError.notOffered }
         let stopped = if case .stopped = status { true } else { false }
