@@ -11,8 +11,9 @@ public protocol ReadPositionStore: Sendable {
     func advance(_ roomID: String, to position: LogID, server: UUID, user: String)
     /// Re-keys the positions kept for `old` under `new`, keeping the further of the two per room.
     func rename(server: UUID, from old: String, to new: String)
-    /// Forgets every position kept for the record, as when it is removed.
-    func remove(server: UUID)
+    /// Forgets every position kept for the record, as when it is removed; throws when the
+    /// device keeps them anyway.
+    func remove(server: UUID) throws
 }
 
 /// `read-positions.json` in the store's directory: `{server id: {user id: {room id: message id}}}`,
@@ -53,11 +54,10 @@ public struct FileReadPositionStore: ReadPositionStore {
         try? data.write(to: fileURL, options: .atomic)
     }
 
-    public func remove(server: UUID) {
+    public func remove(server: UUID) throws {
         var all = load()
-        guard all.removeValue(forKey: server.uuidString) != nil,
-              let data = try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .prettyPrinted]) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        guard all.removeValue(forKey: server.uuidString) != nil else { return }
+        try JSONSerialization.data(withJSONObject: all, options: [.sortedKeys, .prettyPrinted]).write(to: fileURL, options: .atomic)
     }
 
     private func load() -> [String: [String: [String: String]]] {

@@ -454,7 +454,11 @@ final class OfflineQueueTests: ScriptedSessionCase {
         await again.deliver(["id": mute["id"]!, "result": [:]])
         let refused = try XCTUnwrap(session.outbox.first { $0.isFailed })
         try session.retry(refused.id)
+        // Read before anything awaits, so before the drain can send: the new id is already saved.
+        let newID = try XCTUnwrap(session.outbox.first { $0.id == refused.id }?.requestID)
+        XCTAssertTrue(try String(decoding: Data(contentsOf: outboxURL), as: UTF8.self).contains(newID), "saved before it goes")
         let retried = await frames(after: 3, on: again, expecting: 1)[0]
+        XCTAssertEqual(retried["id"]?.stringValue, newID)
         XCTAssertEqual(retried["method"], first["method"])
         XCTAssertEqual(retried["params"]?["body"]?["text"], "refused")
         XCTAssertNotEqual(retried["id"], first["id"], "a refused one asks again as a new request")

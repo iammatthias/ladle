@@ -104,10 +104,16 @@ public final class SessionStore {
             // What a session sends on its own once signed in, from wherever the record was
             // before: read positions go out as cursors, kept history as its rooms' catch-up. A
             // record without a token may still have moved, signed out or refused a resume, so
-            // every one loses them; the server has them again. Drafts and room order stay.
-            positions.remove(server: id)
-            historyFiles?.remove(server: id, userID: nil)
+            // every one loses them; the server has them again. Drafts and room order stay. Until
+            // they are gone the record stays unproven, takes no sign-in, and the next load
+            // tries again.
             historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
+            do {
+                try positions.remove(server: id)
+                try historyFiles?.remove(server: id, userID: nil)
+            } catch {
+                continue
+            }
             loaded[index].credential = held ? .signInAgain : .fromURL
         }
         for record in loaded where sessions[record.id] == nil {
@@ -165,7 +171,7 @@ public final class SessionStore {
     /// signed-in session keeps what it has loaded again as it goes.
     public func clearAllKept() {
         for session in sessions.values { session.forgetKept(of: nil) }
-        historyFiles?.remove(server: nil, userID: nil)
+        try? historyFiles?.remove(server: nil, userID: nil)
         historySettings.keptBytes = [:]
     }
 
@@ -248,7 +254,7 @@ public final class SessionStore {
             session.forgetKept(of: nil)
         }
         if let serverStore { OutboxFile(directory: serverStore.directory, id: id).remove() }
-        historyFiles?.remove(server: id, userID: nil)
+        try? historyFiles?.remove(server: id, userID: nil)
         historySettings.keptBytes = historySettings.keptBytes.filter { $0.key.server != id }
         reminders.removeAll(server: id)
         drafts.removeAll(server: id)
@@ -258,7 +264,7 @@ public final class SessionStore {
         proposals.removeAll(server: id)
         roomArrangement.removeAll(server: id)
         seenReactions.removeAll(server: id)
-        positions.remove(server: id)
+        try? positions.remove(server: id)
     }
 
     /// Whether the device has a network, as the app's path monitor last said.

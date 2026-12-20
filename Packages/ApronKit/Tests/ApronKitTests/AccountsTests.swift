@@ -121,7 +121,7 @@ final class AccountsTests: XCTestCase {
         let file = FileReadPositionStore(directory: directory)
         file.advance("general", to: LogID("40")!, server: samID, user: "sam")
         file.advance("general", to: LogID("7")!, server: sousID, user: "sous")
-        file.remove(server: samID)
+        try file.remove(server: samID)
         XCTAssertEqual(try String(contentsOf: file.fileURL, encoding: .utf8), """
         {
           "6C61646C-0000-4000-8000-0000000000A2" : {

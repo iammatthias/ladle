@@ -270,6 +270,8 @@ final class LimitsTests: ScriptedSessionCase {
         await socket.deliver(["id": "c3", "error": ["code": -32002, "message": "History request limit reached", "data": ["retry_after": 3]]])
         await eventually("waiting") { clock.recorded.count > slept }
         await socket.dropFromServer()
+        // The wait ends only once the session has seen the close, or the retry may go first.
+        await eventually("closed") { session.status != .signedIn }
         await releaseSleep(slept, of: .seconds(3))
         do {
             try await opening.value
@@ -278,7 +280,7 @@ final class LimitsTests: ScriptedSessionCase {
             XCTAssertEqual(error, .closed)
         }
         let log = await socket.sentLog
-        XCTAssertEqual(log.count, 3, "nothing resent on the old connection")
+        XCTAssertEqual(log.count, 3, "nothing resent on the old connection: \(log)")
     }
 
     /// Opens general with a newest page that says more is older, as a guest signed in by `signIn`.

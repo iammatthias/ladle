@@ -117,8 +117,9 @@ public protocol HistoryFiles: Sendable {
     func read(_ account: KeptAccount) -> Data?
     func write(_ data: Data, for account: KeptAccount) throws
     /// Deletes what is kept, as apron-web's `forget(server?, userId?)`: `userID`'s on `server`,
-    /// every account's on `server`, or with neither every account's everywhere.
-    func remove(server: UUID?, userID: String?)
+    /// every account's on `server`, or with neither every account's everywhere. Throws when a
+    /// file is left.
+    func remove(server: UUID?, userID: String?) throws
     /// Every account whose history is kept, with its size in bytes.
     func sizes() -> [KeptAccount: Int]
 }
@@ -159,17 +160,14 @@ public struct FileHistoryFiles: HistoryFiles {
         try? FileManager.default.removeItem(at: legacy(account.server))
     }
 
-    public func remove(server: UUID?, userID: String?) {
-        guard let server else {
-            try? FileManager.default.removeItem(at: directory)
-            return
+    public func remove(server: UUID?, userID: String?) throws {
+        func delete(_ url: URL) throws {
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
+            try FileManager.default.removeItem(at: url)
         }
-        try? FileManager.default.removeItem(at: legacy(server))
-        if let userID {
-            try? FileManager.default.removeItem(at: file(KeptAccount(server: server, userID: userID)))
-        } else {
-            try? FileManager.default.removeItem(at: folder(server))
-        }
+        guard let server else { return try delete(directory) }
+        try delete(legacy(server))
+        try delete(userID.map { file(KeptAccount(server: server, userID: $0)) } ?? folder(server))
     }
 
     public func sizes() -> [KeptAccount: Int] {

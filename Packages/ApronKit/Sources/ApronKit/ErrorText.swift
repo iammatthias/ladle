@@ -19,6 +19,8 @@ public func errorText(_ error: any Error) -> String {
         return "The server didn't accept the file."
     case ServerSession.Failure.noAddition:
         return "The request for this code is no longer open. Start again."
+    case is ServerSession.UpdateUnfinished:
+        return ServerSession.updateUnfinished
     case let error as PasskeyError:
         return error.message
     case let error as AuthorizationError:

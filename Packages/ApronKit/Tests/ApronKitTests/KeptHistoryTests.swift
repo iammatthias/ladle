@@ -140,7 +140,7 @@ final class HistoryRetentionTests: XCTestCase {
         try files.write(Data("x".utf8), for: ada)
         XCTAssertEqual(files.read(ada), Data("x".utf8))
         XCTAssertEqual(try files.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
-        files.remove(server: ada.server, userID: "ada")
+        try files.remove(server: ada.server, userID: "ada")
         XCTAssertNil(files.read(ada))
     }
 
@@ -155,11 +155,11 @@ final class HistoryRetentionTests: XCTestCase {
         try files.write(Data("zed!".utf8), for: zed)
         try files.write(Data("g".utf8), for: guest)
         XCTAssertEqual(files.sizes(), [ada: 3, zed: 4, guest: 1], "a user id that is no file name round-trips")
-        files.remove(server: home, userID: "../zed/ü")
+        try files.remove(server: home, userID: "../zed/ü")
         XCTAssertEqual(files.sizes(), [ada: 3, guest: 1])
-        files.remove(server: home, userID: nil)
+        try files.remove(server: home, userID: nil)
         XCTAssertEqual(files.sizes(), [guest: 1])
-        files.remove(server: nil, userID: nil)
+        try files.remove(server: nil, userID: nil)
         XCTAssertEqual(files.sizes(), [:])
     }
 
@@ -622,6 +622,6 @@ final class GatedHistoryFiles: HistoryFiles, @unchecked Sendable {
     }
 
     func write(_ data: Data, for account: KeptAccount) throws { try inner.write(data, for: account) }
-    func remove(server: UUID?, userID: String?) { inner.remove(server: server, userID: userID) }
+    func remove(server: UUID?, userID: String?) throws { try inner.remove(server: server, userID: userID) }
     func sizes() -> [KeptAccount: Int] { inner.sizes() }
 }

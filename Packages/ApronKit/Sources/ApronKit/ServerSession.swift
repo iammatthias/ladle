@@ -353,9 +353,15 @@ public final class ServerSession {
                 outboxFile: OutboxFile? = nil, environment: Environment = .live) {
         self.record = record
         self.outboxFile = outboxFile
-        if record.credential == .signInAgain {
+        switch record.credential {
+        case .signInAgain:
             signInNeeded = Self.signedOutByUpdate
             heldAccount = record.account
+        case .unproven:
+            signInNeeded = Self.updateUnfinished
+            heldAccount = record.account
+        case .fromURL:
+            break
         }
         do {
             outbox = try outboxFile?.read() ?? []
@@ -724,6 +730,7 @@ public final class ServerSession {
     /// account under a new `user_id` as a rename, keeping its rooms.
     func adoptSignIn(_ identity: UserObject, result: JSONValue, method: String, presented: String?, registered: Bool,
                      rooms: Connection.Reply?, on connection: Connection, keepsState: Bool = false, added: [String] = []) async throws {
+        guard record.credential != .unproven else { throw UpdateUnfinished() }
         // The account's cursors applied before it was `you`: taken before a reset here, and again
         // after the last point `you` could still be someone else or nil.
         var earlyCursors = takeReadCursors(of: identity.userID)
@@ -863,6 +870,11 @@ public final class ServerSession {
 
     /// Why a record build 278 saved is signed out (`SessionStore.load`).
     static let signedOutByUpdate = "The update signed you out of this account."
+    nonisolated static let updateUnfinished = "This device couldn’t finish updating this server. Free up some space, then open Ladle again."
+
+    /// A sign-in on a record the update hasn't settled (`ServerRecord.Credential.unproven`): what
+    /// another address left may still be on the device, and signing in would send it.
+    nonisolated struct UpdateUnfinished: Error {}
 
     /// Keeps since when a passkey sign-in has worked on the server's page here, or forgets it.
     func rememberPasskeyPage(since: Date?) {

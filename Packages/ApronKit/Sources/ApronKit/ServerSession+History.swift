@@ -83,7 +83,7 @@ extension ServerSession {
         }.value
         // Deleted while it was written: what was written goes too. Signed out meanwhile, it stays.
         guard generation == keptGeneration else {
-            keeping.files.remove(server: account.server, userID: account.userID)
+            try? keeping.files.remove(server: account.server, userID: account.userID)
             return
         }
         switch result {
@@ -114,7 +114,7 @@ extension ServerSession {
     func forgetKept(of userID: String?) {
         resetKept()
         keptGeneration += 1
-        keeping?.files.remove(server: record.id, userID: userID)
+        try? keeping?.files.remove(server: record.id, userID: userID)
         keeping?.settings.keptBytes = keeping?.settings.keptBytes.filter { $0.key.server != record.id || (userID != nil && $0.key.userID != userID) } ?? [:]
     }
 
