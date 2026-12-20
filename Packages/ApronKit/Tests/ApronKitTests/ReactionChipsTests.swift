@@ -1,7 +1,7 @@
 @testable import ApronKit
 import XCTest
 
-/// `ext:suggest_reactions` and `ext:text_reactions` (shazow/apron 3b8e66b), after apron-web's
+/// `ext:suggest_reactions` and `ext:text_reactions` (shazow/apron 63b1bd8), after apron-web's
 /// `suggest-reactions.test.ts` and `reactions.test.ts` (#376).
 final class ReactionChipsTests: XCTestCase {
     private func message(_ suggest: JSONValue?, mentions: [String] = ["bob"], deleted: Bool? = nil) -> MessageSnapshot {

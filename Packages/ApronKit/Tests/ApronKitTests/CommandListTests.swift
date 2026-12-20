@@ -1,7 +1,7 @@
 @testable import ApronKit
 import XCTest
 
-/// `ext:command_list` (shazow/apron 3b8e66b), and what the composer offers from it, after
+/// `ext:command_list` (shazow/apron 63b1bd8), and what the composer offers from it, after
 /// apron-web's command tests (#298).
 final class CommandListTests: XCTestCase {
     /// The spec's example result.

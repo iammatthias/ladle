@@ -2,7 +2,7 @@
 
 This is the backlog of record for parity with apron-web. The rule is that every apron-web feature exists in Ladle. The iOS form may differ. Ladle may do more. Nothing is left out.
 
-The apron-web side is `forks/apron-web` at `origin/main` through #379 (6ee2128), plus three fork features from `homelab-3`: hidden deleted messages, `og:video` cards, and the sign-in QR code. The design tokens are at 9e38a22 and do not yet carry #232, #273, #357, #358 or #362. The Ladle side is `main` at the time of writing, speaking Apron 11 (shazow/apron 3b8e66b).
+The apron-web side is `forks/apron-web` at `origin/main` through #379 (6ee2128), plus three fork features from `homelab-3`: hidden deleted messages, `og:video` cards, and the sign-in QR code. The design tokens are at 9e38a22 and do not yet carry #232, #273, #357, #358 or #362. The Ladle side is `main` at the time of writing, speaking Apron 11 (shazow/apron 63b1bd8).
 
 Each "has" was checked against Ladle's code, not its docs. `docs/UX.md` sections 3.10 to 3.12 describe the profile card, You and the server pane as built.
 
