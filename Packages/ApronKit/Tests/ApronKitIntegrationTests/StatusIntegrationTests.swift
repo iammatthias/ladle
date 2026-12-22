@@ -123,7 +123,7 @@ final class StatusIntegrationTests: XCTestCase {
             try await phone.setMute("nowhere", .untilChanged)
             XCTFail("refused")
         } catch let error as RPCError {
-            XCTAssertEqual(error.message, "Unknown room \"nowhere\"")
+            XCTAssertEqual(error.message, "Unknown room")
         }
         XCTAssertNil(phone.mute(of: "nowhere"))
     }
